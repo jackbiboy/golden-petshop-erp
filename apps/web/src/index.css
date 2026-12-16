@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@theme {
+  /* Typography */
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Warm Cream Surfaces (Nền kem dịu mắt) */
+  --color-cream-50: #fbf7ee;
+  --color-cream-100: #f4ecdc;
+  --color-cream-200: #e8dec8;
+  --color-cream-300: #d8c9ab;
+  --color-surface: #fffdf9;
+
+  /* Charcoal Espresso Text (Chữ nâu than độ tương phản cao) */
+  --color-espresso-900: #2c241b;
+  --color-espresso-700: #4a3e31;
+  --color-espresso-500: #756554;
+  --color-espresso-400: #9b8a78;
+
+  /* Golden Amber Accent (Điểm nhấn Vàng hổ phách) */
+  --color-amber-50: #fff8e7;
+  --color-amber-100: #fdecc8;
+  --color-amber-200: #fad893;
+  --color-amber-500: #d98218;
+  --color-amber-600: #b8650a;
+  --color-amber-700: #924d07;
+
+  /* Semantic ERP Colors (Màu trạng thái dịu mắt hài hòa nền kem) */
+  --color-sage-50: #eaf5ef;
+  --color-sage-600: #267350;
+  --color-sage-700: #1d593e;
+
+  --color-terracotta-50: #fcece9;
+  --color-terracotta-600: #c44536;
+  --color-terracotta-700: #9e3326;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-cream-50);
+    color: var(--color-espresso-900);
+  }
+
+  /* Thanh cuộn tùy chỉnh tông vàng kem gọn gàng */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--color-cream-100);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-cream-300);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-espresso-400);
+  }
+}
+
+/* Tiện ích căn thẳng cột số tiền / số lượng trong bảng ERP */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
