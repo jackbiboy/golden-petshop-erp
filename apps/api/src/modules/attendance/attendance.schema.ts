@@ -1,16 +1,13 @@
 import { z } from "zod";
 
-export const getQrQuerySchema = z.object({
-  branchId: z.string().uuid("branchId không hợp lệ").optional(),
-});
-
 export const checkInSchema = z.object({
-  qrToken: z
-    .string("Vui lòng cung cấp mã QR chấm công")
+  type: z.enum(["CHECK_IN", "CHECK_OUT"]).optional(),
+  deviceId: z
+    .string("Thiếu mã định danh thiết bị")
     .trim()
-    .min(1, "Mã QR không được để trống"),
-  note: z.string().trim().max(255, "Ghi chú tối đa 255 ký tự").optional(),
+    .min(8, "Mã thiết bị không hợp lệ"),
+  deviceName: z.string().trim().max(120).optional(),
+  note: z.string().trim().max(255).optional(),
 });
 
-export type GetQrQuery = z.infer<typeof getQrQuerySchema>;
 export type CheckInInput = z.infer<typeof checkInSchema>;

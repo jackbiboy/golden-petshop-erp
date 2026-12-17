@@ -9,6 +9,7 @@ import authRoutes from "./modules/auth/auth.routes";
 import productRoutes from "./modules/products/product.routes";
 import posRoutes from "./modules/pos/pos.routes";
 import attendanceRoutes from "./modules/attendance/attendance.routes";
+import customerRoutes from "./modules/customers/customer.routes";
 
 const app = express();
 
@@ -29,6 +30,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/products", productRoutes);
 app.use("/api/pos", posRoutes);
 app.use("/api/attendance", attendanceRoutes);
+app.use("/api/customers", customerRoutes);
 
 // Health Check Endpoint (Kiểm tra Server + Kết nối PostgreSQL)
 app.get("/api/health", async (_req: Request, res: Response) => {

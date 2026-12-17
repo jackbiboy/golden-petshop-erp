@@ -191,7 +191,7 @@ export const posService = {
 
       const totalAmount = subtotal + input.shippingFee;
       const initialPaymentStatus =
-        input.paymentMethod === "CASH" ? "PAID" : "PENDING";
+        input.paymentMethod === "VIETQR" ? "PENDING" : "PAID";
       const orderCode = generateOrderCode(branch.code);
 
       const order = await tx.order.create({

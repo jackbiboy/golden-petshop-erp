@@ -64,3 +64,25 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* In hóa đơn sẽ chỉ in đúng khổ giấy nhiệt 80mm, tự động ẩn Sidebar/Topbar */
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  #pos-receipt-print,
+  #pos-receipt-print * {
+    visibility: visible !important;
+  }
+  #pos-receipt-print {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 80mm !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 8px !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+}

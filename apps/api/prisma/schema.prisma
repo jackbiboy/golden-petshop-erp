@@ -18,12 +18,24 @@ enum Role {
 enum PaymentMethod {
   CASH
   VIETQR
+  BANK_TRANSFER
+  MPOS
+}
+
+enum GenderTitle {
+  ANH
+  CHI
 }
 
 enum PaymentStatus {
   PENDING
   PAID
   CANCELLED
+}
+
+enum AttendanceType {
+  CHECK_IN
+  CHECK_OUT
 }
 
 model Branch {
@@ -53,6 +65,8 @@ model User {
   orders       Order[]
   attendances  AttendanceLog[]
   auditLogs    AuditLog[]
+  trustedDeviceId   String?
+  trustedDeviceName String?
   createdAt    DateTime        @default(now())
 }
 
@@ -99,6 +113,7 @@ model Customer {
   id        String   @id @default(uuid())
   name      String
   phone     String   @unique
+  gender    GenderTitle?
   points    Int      @default(0)
   pets      Pet[]
   orders    Order[]
@@ -155,6 +170,8 @@ model AttendanceLog {
   ipAddress   String
   isValidIp   Boolean  @default(false)
   note        String?
+  type        AttendanceType @default(CHECK_IN)
+  deviceName String?
 }
 
 model AuditLog {

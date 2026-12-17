@@ -1,27 +1,9 @@
 import type { Request, Response } from "express";
 import { asyncHandler } from "../../utils/asyncHandler";
-import { checkInSchema, getQrQuerySchema } from "./attendance.schema";
+import { checkInSchema } from "./attendance.schema";
 import { attendanceService } from "./attendance.service";
 
 export const attendanceController = {
-  getQr: asyncHandler(async (req: Request, res: Response) => {
-    const query = getQrQuerySchema.parse(req.query);
-    const data = await attendanceService.getDynamicQr(
-      {
-        userId: req.user!.id,
-        fullName: req.user!.fullName,
-        role: req.user!.role,
-        userBranchId: req.user!.branchId,
-      },
-      query.branchId,
-    );
-
-    res.json({
-      success: true,
-      data,
-    });
-  }),
-
   checkIn: asyncHandler(async (req: Request, res: Response) => {
     const input = checkInSchema.parse(req.body);
     const rawIp =
@@ -43,9 +25,14 @@ export const attendanceController = {
       rawIp,
     );
 
+    const actionText =
+      log.type === "CHECK_OUT" ? "Tan ca (lượt mới nhất)" : "Vào ca";
+
     res.status(201).json({
       success: true,
-      message: `Chấm công thành công tại ${log.branch.name}`,
+      message: `Đã ghi nhận chấm công ${actionText} lúc ${new Date(
+        log.checkInTime,
+      ).toLocaleTimeString("vi-VN")}`,
       data: log,
     });
   }),
@@ -67,6 +54,22 @@ export const attendanceController = {
       success: true,
       count: logs.length,
       data: logs,
+    });
+  }),
+
+  resetDevice: asyncHandler(async (req: Request, res: Response) => {
+    const userId = String(req.params.userId || "");
+    const result = await attendanceService.resetTrustedDevice(userId, {
+      userId: req.user!.id,
+      fullName: req.user!.fullName,
+      role: req.user!.role,
+      userBranchId: req.user!.branchId,
+    });
+
+    res.json({
+      success: true,
+      message: result.message,
+      data: result,
     });
   }),
 };

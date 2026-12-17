@@ -3,10 +3,6 @@ import { env } from "../../config/env";
 import { prisma } from "../../config/prisma";
 import { getIO } from "../../socket";
 import { AppError } from "../../utils/appError";
-import {
-  generateBranchQrToken,
-  verifyBranchQrToken,
-} from "../../utils/qrCrypto";
 import type { CheckInInput } from "./attendance.schema";
 
 interface AttendanceAuthContext {
@@ -26,43 +22,7 @@ const normalizeIp = (ip: string): string => {
 
 export const attendanceService = {
   /**
-   * Sinh mã QR động 30 giây cho màn hình quầy POS của chi nhánh
-   */
-  async getDynamicQr(auth: AttendanceAuthContext, requestedBranchId?: string) {
-    const targetBranchId =
-      auth.role === "ADMIN"
-        ? (requestedBranchId ?? auth.userBranchId)
-        : auth.userBranchId;
-
-    if (!targetBranchId) {
-      throw new AppError(
-        "Không xác định được chi nhánh tạo mã QR",
-        400,
-        "BRANCH_REQUIRED",
-      );
-    }
-
-    const branch = await prisma.branch.findUnique({
-      where: { id: targetBranchId },
-      select: { id: true, code: true, name: true, totpSecret: true },
-    });
-
-    if (!branch) {
-      throw new AppError("Chi nhánh không tồn tại", 404, "BRANCH_NOT_FOUND");
-    }
-
-    const qrData = generateBranchQrToken(branch);
-
-    return {
-      branchId: branch.id,
-      branchCode: branch.code,
-      branchName: branch.name,
-      ...qrData,
-    };
-  },
-
-  /**
-   * Nhân viên Check-in: Xác thực QR 30s + Xác thực IP cửa hàng + Ghi AttendanceLog
+   * Chấm công 1 chạm: Wi-Fi + Khóa thiết bị + Cho phép bấm lại thoải mái (First-In / Last-Out)
    */
   async checkIn(
     input: CheckInInput,
@@ -77,46 +37,54 @@ export const attendanceService = {
       );
     }
 
-    const branch = await prisma.branch.findUnique({
-      where: { id: auth.userBranchId },
-      select: {
-        id: true,
-        code: true,
-        name: true,
-        totpSecret: true,
-        allowedPublicIp: true,
-      },
-    });
+    const [branch, currentUser] = await Promise.all([
+      prisma.branch.findUnique({
+        where: { id: auth.userBranchId },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          allowedPublicIp: true,
+        },
+      }),
+      prisma.user.findUnique({
+        where: { id: auth.userId },
+        select: {
+          id: true,
+          trustedDeviceId: true,
+          trustedDeviceName: true,
+        },
+      }),
+    ]);
 
     if (!branch) {
       throw new AppError("Chi nhánh không tồn tại", 404, "BRANCH_NOT_FOUND");
     }
-
-    const clientIp = normalizeIp(rawIp || "unknown");
-
-    // 1. Kiểm tra mã QR động 30 giây
-    const qrCheck = verifyBranchQrToken(input.qrToken, branch);
-    if (!qrCheck.valid) {
-      await prisma.auditLog.create({
-        data: {
-          userId: auth.userId,
-          action: "ATTENDANCE_QR_REJECTED",
-          entity: "AttendanceLog",
-          details: {
-            branchCode: branch.code,
-            reason: qrCheck.reason,
-          },
-          ipAddress: clientIp,
-        },
-      });
-      throw new AppError(
-        qrCheck.reason ?? "Mã QR không hợp lệ",
-        400,
-        "INVALID_OR_EXPIRED_QR",
-      );
+    if (!currentUser) {
+      throw new AppError("Tài khoản không tồn tại", 404, "USER_NOT_FOUND");
     }
 
-    // 2. Kiểm tra IP Wi-Fi cửa hàng
+    const clientIp = normalizeIp(rawIp || "unknown");
+    const deviceLabel = input.deviceName || "Thiết bị chưa rõ";
+
+    // Xác định đầu ngày hôm nay để biết đây là lượt đầu (Vào ca) hay lượt cập nhật (Tan ca)
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    const existingValidToday = await prisma.attendanceLog.findFirst({
+      where: {
+        userId: auth.userId,
+        branchId: branch.id,
+        isValidIp: true,
+        checkInTime: { gte: startOfToday },
+      },
+      orderBy: { checkInTime: "asc" },
+    });
+
+    const resolvedType =
+      input.type ?? (existingValidToday ? "CHECK_OUT" : "CHECK_IN");
+
+    // 1. Kiểm tra IP Wi-Fi cửa hàng
     const branchAllowedIps = (branch.allowedPublicIp ?? "")
       .split(",")
       .map(normalizeIp)
@@ -135,14 +103,15 @@ export const attendanceService = {
     const isValidIp = effectiveAllowedIps.includes(clientIp);
 
     if (!isValidIp) {
-      // Ghi nhận nỗ lực chấm công sai IP vào AttendanceLog để quản lý kiểm soát gian lận
       await prisma.attendanceLog.create({
         data: {
           userId: auth.userId,
           branchId: branch.id,
+          type: resolvedType,
           ipAddress: clientIp,
           isValidIp: false,
-          note: `TỪ CHỐI: Sai IP cửa hàng (${clientIp})`,
+          deviceName: deviceLabel,
+          note: `TỪ CHỐI: Sai Wi-Fi cửa hàng (${clientIp})`,
         },
       });
 
@@ -153,23 +122,51 @@ export const attendanceService = {
       );
     }
 
-    // 3. Chống bấm quét trùng liên tục trong 2 phút
-    const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
-    const recentCheckIn = await prisma.attendanceLog.findFirst({
+    // 2. Kiểm tra Thiết bị tin cậy (Trusted Device Binding)
+    if (!currentUser.trustedDeviceId) {
+      await prisma.user.update({
+        where: { id: auth.userId },
+        data: {
+          trustedDeviceId: input.deviceId,
+          trustedDeviceName: deviceLabel,
+        },
+      });
+    } else if (currentUser.trustedDeviceId !== input.deviceId) {
+      await prisma.attendanceLog.create({
+        data: {
+          userId: auth.userId,
+          branchId: branch.id,
+          type: resolvedType,
+          ipAddress: clientIp,
+          isValidIp: false,
+          deviceName: deviceLabel,
+          note: `TỪ CHỐI: Thiết bị lạ (${deviceLabel}). Máy đã đăng ký: ${currentUser.trustedDeviceName ?? "Không rõ"}`,
+        },
+      });
+
+      throw new AppError(
+        `Tài khoản đã liên kết với thiết bị "${currentUser.trustedDeviceName ?? "khác"}". Không thể chấm công hộ từ máy lạ!`,
+        403,
+        "UNTRUSTED_DEVICE",
+      );
+    }
+
+    // 3. Chỉ chống double-click spam trong 3 giây (cho phép bấm lại thoải mái khi lỡ tay bấm sớm)
+    const threeSecondsAgo = new Date(Date.now() - 3 * 1000);
+    const doubleClickLog = await prisma.attendanceLog.findFirst({
       where: {
         userId: auth.userId,
         branchId: branch.id,
         isValidIp: true,
-        checkInTime: { gte: twoMinutesAgo },
+        checkInTime: { gte: threeSecondsAgo },
       },
-      orderBy: { checkInTime: "desc" },
     });
 
-    if (recentCheckIn) {
+    if (doubleClickLog) {
       throw new AppError(
-        "Bạn vừa chấm công thành công cách đây ít phút, không cần quét lại",
-        409,
-        "ALREADY_CHECKED_IN_RECENTLY",
+        "Thao tác quá nhanh, vui lòng đợi vài giây",
+        429,
+        "TOO_FAST",
       );
     }
 
@@ -178,21 +175,32 @@ export const attendanceService = {
       data: {
         userId: auth.userId,
         branchId: branch.id,
+        type: resolvedType,
         ipAddress: clientIp,
         isValidIp: true,
+        deviceName: deviceLabel,
         note: input.note ?? null,
       },
       include: {
-        branch: { select: { code: true, name: true } },
-        user: { select: { id: true, fullName: true, role: true } },
+        branch: { select: { id: true, code: true, name: true } },
+        user: {
+          select: {
+            id: true,
+            username: true,
+            fullName: true,
+            role: true,
+            trustedDeviceName: true,
+          },
+        },
       },
     });
 
-    // 5. Bắn Socket báo lên màn hình quầy POS của chi nhánh
+    // 5. Bắn Socket real-time về chi nhánh
     getIO().to(`branch:${branch.code}`).emit("attendance:checked_in", {
       logId: log.id,
       userId: log.user.id,
       fullName: log.user.fullName,
+      type: log.type,
       branchCode: branch.code,
       checkInTime: log.checkInTime.toISOString(),
     });
@@ -200,9 +208,6 @@ export const attendanceService = {
     return log;
   },
 
-  /**
-   * Xem lịch sử chấm công (STAFF xem của mình, MANAGER xem chi nhánh, ADMIN/ACCOUNTANT xem tất cả)
-   */
   async listLogs(auth: AttendanceAuthContext, branchId?: string) {
     const where: { userId?: string; branchId?: string } = {};
 
@@ -218,12 +223,71 @@ export const attendanceService = {
       where,
       include: {
         user: {
-          select: { id: true, username: true, fullName: true, role: true },
+          select: {
+            id: true,
+            username: true,
+            fullName: true,
+            role: true,
+            trustedDeviceName: true,
+          },
         },
         branch: { select: { id: true, code: true, name: true } },
       },
       orderBy: { checkInTime: "desc" },
-      take: 50,
+      take: 100,
     });
+  },
+
+  async resetTrustedDevice(targetUserId: string, auth: AttendanceAuthContext) {
+    if (auth.role !== "ADMIN" && auth.role !== "MANAGER") {
+      throw new AppError(
+        "Chỉ Quản lý hoặc Admin mới có quyền mở khóa thiết bị",
+        403,
+        "FORBIDDEN",
+      );
+    }
+
+    const target = await prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true, fullName: true, branchId: true },
+    });
+
+    if (!target) {
+      throw new AppError("Không tìm thấy nhân viên", 404, "USER_NOT_FOUND");
+    }
+
+    if (
+      auth.role === "MANAGER" &&
+      auth.userBranchId &&
+      target.branchId !== auth.userBranchId
+    ) {
+      throw new AppError(
+        "Bạn chỉ có quyền mở khóa thiết bị nhân viên thuộc chi nhánh mình",
+        403,
+        "FORBIDDEN",
+      );
+    }
+
+    await prisma.user.update({
+      where: { id: targetUserId },
+      data: {
+        trustedDeviceId: null,
+        trustedDeviceName: null,
+      },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        userId: auth.userId,
+        action: "RESET_ATTENDANCE_DEVICE",
+        entity: "User",
+        details: {
+          targetUserId: target.id,
+          targetFullName: target.fullName,
+        },
+      },
+    });
+
+    return { message: `Đã mở khóa thiết bị cho ${target.fullName}` };
   },
 };

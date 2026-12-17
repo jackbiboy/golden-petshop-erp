@@ -3,7 +3,7 @@ import { z } from "zod";
 export const createOrderSchema = z.object({
   branchId: z.string().uuid("branchId không hợp lệ").optional(),
   customerId: z.string().uuid("customerId không hợp lệ").optional(),
-  paymentMethod: z.enum(["CASH", "VIETQR"]),
+  paymentMethod: z.enum(["CASH", "VIETQR", "BANK_TRANSFER", "MPOS"]),
   shippingFee: z.coerce.number().min(0, "Phí ship không được âm").default(0),
   shippingProvider: z.string().trim().max(100).optional(),
   items: z
