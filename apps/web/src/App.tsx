@@ -8,6 +8,9 @@ import { LoginPage } from "@/pages/LoginPage";
 import { PosPage } from "@/pages/PosPage";
 import { InventoryPage } from "@/pages/InventoryPage";
 import { AttendancePage } from "@/pages/AttendancePage";
+import { DashboardPage } from "@/pages/DashboardPage";
+import { PayrollPage } from "@/pages/PayrollPage";
+import { CustomersPage } from "@/pages/CustomersPage";
 
 function ProtectedRoute() {
   const { user, isLoading } = useAuth();
@@ -42,6 +45,9 @@ export function App() {
                 <Route path="/pos" element={<PosPage />} />
                 <Route path="/inventory" element={<InventoryPage />} />
                 <Route path="/attendance" element={<AttendancePage />} />
+                <Route path="/dashboard" element={<DashboardPage />} />
+                <Route path="/payroll" element={<PayrollPage />} />
+                <Route path="/customers" element={<CustomersPage />} />
               </Route>
               <Route path="*" element={<Navigate to="/pos" replace />} />
             </Routes>

@@ -110,26 +110,32 @@ model BranchInventory {
 }
 
 model Customer {
-  id        String   @id @default(uuid())
-  name      String
+  id        String   @id @default(cuid()) // hoặc @default(uuid()) giữ nguyên như hiện tại của bạn
   phone     String   @unique
-  gender    GenderTitle?
+  name      String
+  gender    String   @default("ANH") // Hoặc enum Gender (ANH | CHI) giữ nguyên của bạn
   points    Int      @default(0)
+  tags      String[] @default([])    // <-- THÊM MỚI: Nhãn CRM (VD: ["Khách sỉ", "Hỏi Spa"])
+  note      String?                  // <-- THÊM MỚI: Ghi chú CSKH
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
   pets      Pet[]
   orders    Order[]
-  createdAt DateTime @default(now())
 }
 
 model Pet {
-  id         String    @id @default(uuid())
+  id         String    @id @default(cuid()) // Giữ nguyên kiểu ID hiện tại của bạn
   customerId String
-  customer   Customer  @relation(fields: [customerId], references: [id])
+  customer   Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
   name       String
-  species    String
-  breed      String?
-  weightKg   Float?
+  species    String    @default("DOG") // DOG | CAT | OTHER (Hoặc giữ nguyên kiểu hiện tại)
+  breed      String?   // Giống: Poodle, Corgi, Mèo Anh lông ngắn...
+  weight     Float?    // Cân nặng (kg) - rất quan trọng để tính giá Spa/Hotel ở Ngày 5
   birthDate  DateTime?
-  notes      String?
+  note       String?   // Lưu ý: Dị ứng, tiêm phòng, tính cách khi cắt tỉa...
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 }
 
 model Order {

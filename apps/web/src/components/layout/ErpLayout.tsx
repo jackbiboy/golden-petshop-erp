@@ -14,6 +14,9 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Megaphone,
+  BarChart3,
+  WalletCards,
+  HeartHandshake,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSocket } from "@/contexts/SocketContext";
@@ -21,13 +24,18 @@ import { useToast } from "@/components/ui/Toast";
 import { formatVnd } from "@/lib/format";
 import type { Role } from "@/types";
 
+type NavGroup = "BÁN HÀNG & DỊCH VỤ" | "KHO VẬN" | "QUẢN LÝ";
+
 interface NavItem {
   to: string;
   label: string;
   sublabel: string;
   icon: typeof Store;
   roles: Role[];
+  group: NavGroup;
 }
+
+const NAV_GROUPS: NavGroup[] = ["BÁN HÀNG & DỊCH VỤ", "KHO VẬN", "QUẢN LÝ"];
 
 const NAV_ITEMS: NavItem[] = [
   {
@@ -36,6 +44,15 @@ const NAV_ITEMS: NavItem[] = [
     sublabel: "Thu ngân & VietQR",
     icon: Store,
     roles: ["ADMIN", "ACCOUNTANT", "MANAGER", "STAFF"],
+    group: "BÁN HÀNG & DỊCH VỤ",
+  },
+  {
+    to: "/customers",
+    label: "Khách & Thú cưng",
+    sublabel: "CRM, Nhãn & QR Cọc",
+    icon: HeartHandshake,
+    roles: ["ADMIN", "ACCOUNTANT", "MANAGER", "STAFF"],
+    group: "BÁN HÀNG & DỊCH VỤ",
   },
   {
     to: "/inventory",
@@ -43,6 +60,15 @@ const NAV_ITEMS: NavItem[] = [
     sublabel: "Tồn FEFO & Xả bao",
     icon: Package,
     roles: ["ADMIN", "ACCOUNTANT", "MANAGER", "STAFF"],
+    group: "KHO VẬN",
+  },
+  {
+    to: "/dashboard",
+    label: "Báo cáo & Thống kê",
+    sublabel: "Doanh thu, Lợi nhuận & FEFO",
+    icon: BarChart3,
+    roles: ["ADMIN", "ACCOUNTANT", "MANAGER", "STAFF"],
+    group: "QUẢN LÝ",
   },
   {
     to: "/attendance",
@@ -50,6 +76,15 @@ const NAV_ITEMS: NavItem[] = [
     sublabel: "Wi-Fi 1 chạm & Khóa thiết bị",
     icon: Fingerprint,
     roles: ["ADMIN", "ACCOUNTANT", "MANAGER", "STAFF"],
+    group: "QUẢN LÝ",
+  },
+  {
+    to: "/payroll",
+    label: "Bảng công & Lương",
+    sublabel: "Tổng hợp tháng & Xuất CSV",
+    icon: WalletCards,
+    roles: ["ADMIN", "ACCOUNTANT", "MANAGER"],
+    group: "QUẢN LÝ",
   },
 ];
 
@@ -229,58 +264,75 @@ export function ErpLayout() {
 
       {/* Navigation */}
       <nav
-        className={`flex-1 py-4 space-y-1.5 overflow-y-auto ${
+        className={`flex-1 py-4 space-y-4 overflow-y-auto ${
           isCompact ? "px-2" : "px-3"
         }`}
       >
-        {!isCompact && (
-          <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-espresso-400 mb-2">
-            Phân hệ nghiệp vụ
-          </p>
-        )}
+        {NAV_GROUPS.map((groupName) => {
+          const groupItems = visibleNavItems.filter(
+            (item) => item.group === groupName,
+          );
+          if (groupItems.length === 0) return null;
 
-        {visibleNavItems.map((item) => {
-          const Icon = item.icon;
           return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              title={isCompact ? `${item.label} — ${item.sublabel}` : undefined}
-              onClick={() => setSidebarOpen(false)}
-              className={({ isActive }) =>
-                `flex items-center rounded-xl transition border ${
-                  isCompact ? "justify-center p-2.5" : "gap-3 px-3.5 py-2.5"
-                } ${
-                  isActive
-                    ? "bg-surface border-amber-300 shadow-xs text-espresso-900"
-                    : "border-transparent text-espresso-700 hover:bg-cream-200/60"
-                }`
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  <div
-                    className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                      isActive
-                        ? "bg-amber-500 text-white"
-                        : "bg-cream-200/70 text-espresso-700"
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  {!isCompact && (
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold leading-tight truncate">
-                        {item.label}
-                      </p>
-                      <p className="text-[11px] text-espresso-500 truncate mt-0.5">
-                        {item.sublabel}
-                      </p>
-                    </div>
-                  )}
-                </>
+            <div key={groupName} className="space-y-1">
+              {!isCompact ? (
+                <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-espresso-400 mb-1.5">
+                  {groupName}
+                </p>
+              ) : (
+                <div className="mx-2 my-2 border-t border-cream-200 first:hidden" />
               )}
-            </NavLink>
+
+              {groupItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    title={
+                      isCompact ? `${item.label} — ${item.sublabel}` : undefined
+                    }
+                    onClick={() => setSidebarOpen(false)}
+                    className={({ isActive }) =>
+                      `flex items-center rounded-xl transition border ${
+                        isCompact
+                          ? "justify-center p-2.5"
+                          : "gap-3 px-3.5 py-2.5"
+                      } ${
+                        isActive
+                          ? "bg-surface border-amber-300 shadow-xs text-espresso-900"
+                          : "border-transparent text-espresso-700 hover:bg-cream-200/60"
+                      }`
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        <div
+                          className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                            isActive
+                              ? "bg-amber-500 text-white"
+                              : "bg-cream-200/70 text-espresso-700"
+                          }`}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        {!isCompact && (
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold leading-tight truncate">
+                              {item.label}
+                            </p>
+                            <p className="text-[11px] text-espresso-500 truncate mt-0.5">
+                              {item.sublabel}
+                            </p>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </NavLink>
+                );
+              })}
+            </div>
           );
         })}
       </nav>
