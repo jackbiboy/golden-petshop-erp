@@ -16,6 +16,7 @@ import {
   X,
   Dog,
   Cat,
+  Pencil,
   StickyNote,
 } from "lucide-react";
 import {
@@ -27,6 +28,7 @@ import {
 import { exportToCsv, formatVnd } from "../services/reports.api";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../components/ui/Toast";
+import { api } from "../lib/api";
 
 // Bộ nhãn CRM gợi ý học trực tiếp từ GoldenPet thực tế
 const PRESET_TAGS = [
@@ -37,6 +39,12 @@ const PRESET_TAGS = [
   "Khiếu nại",
   "VIP",
 ];
+
+type PetWithServiceMeta = CustomerDetail["pets"][number] & {
+  isInService?: boolean;
+  hasServiceHistory?: boolean;
+  inServiceLabel?: string | null;
+};
 
 export const CustomersPage: React.FC = () => {
   const { user } = useAuth();
@@ -74,6 +82,53 @@ export const CustomersPage: React.FC = () => {
     note: "",
   });
 
+  // Modal sửa bé thú cưng
+  const [editingPet, setEditingPet] = useState<PetWithServiceMeta | null>(null);
+  const [editPetForm, setEditPetForm] = useState({
+    name: "",
+    species: "DOG",
+    breed: "",
+    weight: "",
+    note: "",
+  });
+  const [savingPet, setSavingPet] = useState(false);
+  const openEditPet = (pet: PetWithServiceMeta) => {
+    setEditingPet(pet);
+    setEditPetForm({
+      name: pet.name,
+      species: pet.species || "DOG",
+      breed: pet.breed ?? "",
+      weight:
+        pet.weight !== null && pet.weight !== undefined
+          ? String(pet.weight)
+          : "",
+      note: pet.note ?? "",
+    });
+  };
+
+  const handleUpdatePet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail || !editingPet) return;
+    setSavingPet(true);
+    try {
+      await api.patch(`/customers/pets/${editingPet.id}`, {
+        ...(editingPet.isInService ? {} : { name: editPetForm.name.trim() }),
+        species: editPetForm.species,
+        breed: editPetForm.breed.trim() || undefined,
+        weight: editPetForm.weight ? Number(editPetForm.weight) : undefined,
+        note: editPetForm.note.trim() || undefined,
+      });
+      toast.success(`Đã cập nhật hồ sơ bé ${editingPet.name}`);
+      setEditingPet(null);
+      fetchDetail(detail.id);
+    } catch (err: any) {
+      toast.error(
+        err?.response?.data?.message || "Không thể cập nhật hồ sơ thú cưng",
+      );
+    } finally {
+      setSavingPet(false);
+    }
+  };
   // Modal tạo QR Cọc nhanh
   const [showQrModal, setShowQrModal] = useState(false);
   const [qrAmount, setQrAmount] = useState("200000");
@@ -204,8 +259,10 @@ export const CustomersPage: React.FC = () => {
       toast.success(`Đã xóa bé ${petName}`);
       fetchDetail(detail.id);
       fetchList();
-    } catch {
-      toast.error("Không có quyền hoặc lỗi khi xóa");
+    } catch (err: any) {
+      toast.error(
+        err?.response?.data?.message || "Không có quyền hoặc lỗi khi xóa",
+      );
     }
   };
 
@@ -540,55 +597,87 @@ export const CustomersPage: React.FC = () => {
                 </p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {detail.pets.map((pet) => (
-                    <div
-                      key={pet.id}
-                      className="p-3.5 rounded-xl bg-[#FBF7EE] border border-[#EADBC8] flex items-start justify-between gap-3"
-                    >
-                      <div className="flex items-start gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-[#FFFDF9] border border-[#EADBC8] flex items-center justify-center text-[#D98218] shrink-0">
-                          {pet.species === "CAT" ? (
-                            <Cat className="w-5 h-5" />
-                          ) : (
-                            <Dog className="w-5 h-5" />
-                          )}
-                        </div>
-                        <div>
-                          <div className="font-bold text-sm">
-                            {pet.name}{" "}
-                            {pet.weight && (
-                              <span className="ml-1 px-2 py-0.5 rounded-md bg-[#FFFDF9] border border-[#EADBC8] text-[11px] font-semibold">
-                                {pet.weight} kg
-                              </span>
+                  {detail.pets.map((rawPet) => {
+                    const pet = rawPet as PetWithServiceMeta;
+                    const deleteBlocked = Boolean(
+                      pet.isInService || pet.hasServiceHistory,
+                    );
+                    return (
+                      <div
+                        key={pet.id}
+                        className="p-3.5 rounded-xl bg-[#FBF7EE] border border-[#EADBC8] flex items-start justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-[#FFFDF9] border border-[#EADBC8] flex items-center justify-center text-[#D98218] shrink-0">
+                            {pet.species === "CAT" ? (
+                              <Cat className="w-5 h-5" />
+                            ) : (
+                              <Dog className="w-5 h-5" />
                             )}
                           </div>
-                          <div className="text-xs text-[#7A6A58]">
-                            {pet.species === "CAT"
-                              ? "Mèo"
-                              : pet.species === "DOG"
-                                ? "Chó"
-                                : "Khác"}
-                            {pet.breed ? ` • ${pet.breed}` : ""}
-                          </div>
-                          {pet.note && (
-                            <div className="mt-1.5 text-xs text-rose-700 bg-rose-50 px-2 py-1 rounded-md inline-block">
-                              Lưu ý: {pet.note}
+                          <div>
+                            <div className="font-bold text-sm flex flex-wrap items-center gap-1.5">
+                              <span>{pet.name}</span>
+                              {pet.weight && (
+                                <span className="px-2 py-0.5 rounded-md bg-[#FFFDF9] border border-[#EADBC8] text-[11px] font-semibold">
+                                  {pet.weight} kg
+                                </span>
+                              )}
+                              {pet.isInService && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-[#B86B11] text-[10px] font-bold">
+                                  {pet.inServiceLabel || "Đang gửi dịch vụ"}
+                                </span>
+                              )}
                             </div>
+                            <div className="text-xs text-[#7A6A58]">
+                              {pet.species === "CAT"
+                                ? "Mèo"
+                                : pet.species === "DOG"
+                                  ? "Chó"
+                                  : "Khác"}
+                              {pet.breed ? ` • ${pet.breed}` : ""}
+                            </div>
+                            {pet.note && (
+                              <div className="mt-1.5 text-xs text-rose-700 bg-rose-50 px-2 py-1 rounded-md inline-block">
+                                Lưu ý: {pet.note}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditPet(pet)}
+                            title="Sửa hồ sơ / cân nặng / ghi chú"
+                            className="p-1.5 rounded-lg text-[#7A6A58] hover:text-[#D98218] hover:bg-[#FFF3DF] cursor-pointer"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+
+                          {canDeletePet && (
+                            <button
+                              type="button"
+                              disabled={deleteBlocked}
+                              onClick={() => handleDeletePet(pet.id, pet.name)}
+                              title={
+                                deleteBlocked
+                                  ? "Không thể xóa bé đang gửi hoặc đã có lịch sử Spa/Hotel"
+                                  : "Xóa hồ sơ bé"
+                              }
+                              className={`p-1.5 rounded-lg ${
+                                deleteBlocked
+                                  ? "text-[#9C8B7A]/40 cursor-not-allowed"
+                                  : "text-[#9C8B7A] hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              }`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           )}
                         </div>
                       </div>
-
-                      {canDeletePet && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeletePet(pet.id, pet.name)}
-                          className="p-1.5 rounded-lg text-[#9C8B7A] hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -842,6 +931,132 @@ export const CustomersPage: React.FC = () => {
               className="w-full py-2.5 rounded-xl bg-[#D98218] hover:bg-[#C07112] text-white font-semibold cursor-pointer"
             >
               Lưu Hồ Sơ Bé
+            </button>
+          </form>
+        </div>
+      )}
+      {editingPet && detail && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleUpdatePet}
+            className="bg-[#FFFDF9] w-full max-w-md rounded-2xl border border-[#EADBC8] p-5 space-y-4 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">
+                Cập nhật Bé {editingPet.name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingPet(null)}
+                className="cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {editingPet.isInService && (
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                <b>{editingPet.inServiceLabel}:</b> Chỉ được cập nhật cân nặng,
+                giống và lưu ý. Tên bé chỉ được đổi sau khi đã trả khách.
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-xs font-semibold text-[#7A6A58]">
+                    Tên bé *
+                  </label>
+                  <input
+                    required
+                    disabled={Boolean(editingPet.isInService)}
+                    type="text"
+                    value={editPetForm.name}
+                    onChange={(e) =>
+                      setEditPetForm({ ...editPetForm, name: e.target.value })
+                    }
+                    className={`w-full mt-1 px-3 py-2 rounded-xl border border-[#EADBC8] text-sm ${
+                      editingPet.isInService
+                        ? "bg-gray-100 text-gray-500 cursor-not-allowed"
+                        : "bg-[#FBF7EE]"
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-[#7A6A58]">
+                    Loài
+                  </label>
+                  <select
+                    value={editPetForm.species}
+                    onChange={(e) =>
+                      setEditPetForm({
+                        ...editPetForm,
+                        species: e.target.value,
+                      })
+                    }
+                    className="w-full mt-1 px-3 py-2 rounded-xl bg-[#FBF7EE] border border-[#EADBC8] text-sm"
+                  >
+                    <option value="DOG">Chó (Cún)</option>
+                    <option value="CAT">Mèo (Hoàng thượng)</option>
+                    <option value="OTHER">Khác</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-xs font-semibold text-[#7A6A58]">
+                    Giống
+                  </label>
+                  <input
+                    type="text"
+                    value={editPetForm.breed}
+                    onChange={(e) =>
+                      setEditPetForm({ ...editPetForm, breed: e.target.value })
+                    }
+                    className="w-full mt-1 px-3 py-2 rounded-xl bg-[#FBF7EE] border border-[#EADBC8] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-[#7A6A58]">
+                    Cân nặng (kg)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    value={editPetForm.weight}
+                    onChange={(e) =>
+                      setEditPetForm({ ...editPetForm, weight: e.target.value })
+                    }
+                    className="w-full mt-1 px-3 py-2 rounded-xl bg-[#FBF7EE] border border-[#EADBC8] text-sm"
+                    placeholder="4.5"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-[#7A6A58]">
+                  Lưu ý / Sở thích / Dị ứng
+                </label>
+                <input
+                  type="text"
+                  value={editPetForm.note}
+                  onChange={(e) =>
+                    setEditPetForm({ ...editPetForm, note: e.target.value })
+                  }
+                  className="w-full mt-1 px-3 py-2 rounded-xl bg-[#FBF7EE] border border-[#EADBC8] text-sm"
+                  placeholder="Thích ăn pate cá ngừ, nhát máy sấy..."
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingPet}
+              className="w-full py-2.5 rounded-xl bg-[#D98218] hover:bg-[#C07112] text-white font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {savingPet ? "Đang lưu..." : "Lưu Thay Đổi"}
             </button>
           </form>
         </div>

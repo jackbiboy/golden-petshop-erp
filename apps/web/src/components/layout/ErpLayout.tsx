@@ -17,6 +17,8 @@ import {
   BarChart3,
   WalletCards,
   HeartHandshake,
+  Scissors,
+  BedDouble,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSocket } from "@/contexts/SocketContext";
@@ -51,6 +53,22 @@ const NAV_ITEMS: NavItem[] = [
     label: "Khách & Thú cưng",
     sublabel: "CRM, Nhãn & QR Cọc",
     icon: HeartHandshake,
+    roles: ["ADMIN", "ACCOUNTANT", "MANAGER", "STAFF"],
+    group: "BÁN HÀNG & DỊCH VỤ",
+  },
+  {
+    to: "/spa",
+    label: "Spa & Grooming",
+    sublabel: "Đặt lịch theo cân & QR Cọc",
+    icon: Scissors,
+    roles: ["ADMIN", "ACCOUNTANT", "MANAGER", "STAFF"],
+    group: "BÁN HÀNG & DỊCH VỤ",
+  },
+  {
+    to: "/hotel",
+    label: "Pet Hotel",
+    sublabel: "Sơ đồ chuồng & Lưu trú",
+    icon: BedDouble,
     roles: ["ADMIN", "ACCOUNTANT", "MANAGER", "STAFF"],
     group: "BÁN HÀNG & DỊCH VỤ",
   },
