@@ -1,27 +1,21 @@
-import type { CookieOptions, Request, Response } from "express";
-import { env } from "../../config/env";
+import type { Request, Response } from "express";
+import { getAuthCookieOptions } from "../../config/security";
 import { AUTH_COOKIE_NAME } from "../../middlewares/auth.middleware";
 import { asyncHandler } from "../../utils/asyncHandler";
 import { loginSchema } from "./auth.schema";
 import { authService } from "./auth.service";
 
-const getCookieOptions = (): CookieOptions => {
-  const isProd = env.NODE_ENV === "production";
-  return {
-    httpOnly: true,
-    secure: isProd,
-    sameSite: isProd ? "none" : "lax",
-    path: "/",
-    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 ngày
-  };
-};
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const authController = {
   login: asyncHandler(async (req: Request, res: Response) => {
     const validatedData = loginSchema.parse(req.body);
     const { token, user } = await authService.login(validatedData);
 
-    res.cookie(AUTH_COOKIE_NAME, token, getCookieOptions());
+    res.cookie(AUTH_COOKIE_NAME, token, {
+      ...getAuthCookieOptions(),
+      maxAge: SEVEN_DAYS_MS,
+    });
 
     res.json({
       success: true,
@@ -31,8 +25,7 @@ export const authController = {
   }),
 
   logout: asyncHandler(async (_req: Request, res: Response) => {
-    const { maxAge: _maxAge, ...clearOptions } = getCookieOptions();
-    res.clearCookie(AUTH_COOKIE_NAME, clearOptions);
+    res.clearCookie(AUTH_COOKIE_NAME, getAuthCookieOptions());
 
     res.json({
       success: true,

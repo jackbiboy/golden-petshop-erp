@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { io, type Socket } from "socket.io-client";
-import { API_BASE_URL } from "@/lib/api";
+import { API_ORIGIN } from "@/lib/api";
 import { useAuth } from "./AuthContext";
 
 interface SocketContextValue {
@@ -37,7 +37,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     }
 
     const branchCode = user.branch.code;
-    const s = io(API_BASE_URL, {
+    const s = io(API_ORIGIN, {
       withCredentials: true,
       transports: ["websocket", "polling"],
       autoConnect: true,

@@ -52,3 +52,28 @@ flowchart TB
     WH -->|pos:payment_success| IO
     IO -->|WebSocket| SC
 ```
+
+## 🌐 Live Demo & Tài khoản trải nghiệm
+
+- **Web App (Vercel):** `https://<your-app>.vercel.app` _(đang cập nhật)_
+- **API Healthcheck (Render):** `https://<your-api>.onrender.com/api/health`
+
+| Vai trò        | Tài khoản    | Mật khẩu | Phạm vi quyền hạn                                                    |
+| :------------- | :----------- | :------- | :------------------------------------------------------------------- |
+| **Admin**      | `admin`      | `123456` | Toàn quyền hệ thống, xem giá vốn & lợi nhuận, quản trị dịch vụ/phòng |
+| **Manager Q1** | `manager_q1` | `123456` | Quản lý chi nhánh GP-Q1, sửa bảng giá Spa/Hotel, báo cáo doanh thu   |
+| **Staff Q1**   | `staff_q1`   | `123456` | POS, CRM, Spa, Hotel, Chấm công (ẩn giá vốn & lợi nhuận gộp)         |
+
+## 📸 Ảnh chụp màn hình (Screenshots)
+
+|            POS Bán hàng & VietQR             |              CRM & Bảo vệ Thú cưng              |
+| :------------------------------------------: | :---------------------------------------------: |
+| ![POS](./docs/screenshots/01-pos-retail.png) | ![CRM](./docs/screenshots/02-crm-pet-guard.png) |
+
+|             Spa Kanban & In nhiệt 80mm             |              Sơ đồ phòng Pet Hotel              |
+| :------------------------------------------------: | :---------------------------------------------: |
+| ![Spa](./docs/screenshots/03-spa-kanban-print.png) | ![Hotel](./docs/screenshots/04-hotel-rooms.png) |
+
+|           Báo cáo Doanh thu & Lợi nhuận            |                  Chấm công & Bảng lương                  |
+| :------------------------------------------------: | :------------------------------------------------------: |
+| ![Reports](./docs/screenshots/05-reports-rbac.png) | ![Attendance](./docs/screenshots/06-attendance-wifi.png) |

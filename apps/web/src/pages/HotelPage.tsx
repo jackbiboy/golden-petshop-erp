@@ -6,13 +6,24 @@ import {
   CreditCard,
   Home,
   LogIn,
+  Pencil,
   Plus,
+  Printer,
   QrCode,
   RefreshCw,
   Utensils,
   X,
 } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
 import { useSocket } from "@/contexts/SocketContext";
+import {
+  HotelRoomAdminModal,
+  type HotelRoomFormData,
+} from "@/components/services/HotelRoomAdminModal";
+import {
+  ServicePrintModal,
+  type ServiceTicketPrintData,
+} from "@/components/services/ServicePrintModal";
 import { CustomerPetPicker } from "../components/CustomerPetPicker";
 import { api, unwrap } from "../lib/api";
 import type {
@@ -55,6 +66,9 @@ const CARE_QUICK_CHIPS = [
 
 export default function HotelPage() {
   const { socket } = useSocket();
+  const { user } = useAuth();
+  const canManageCatalog = user?.role === "ADMIN" || user?.role === "MANAGER";
+
   const [rooms, setRooms] = useState<HotelRoomItem[]>([]);
   const [branches, setBranches] = useState<BranchItem[]>([]);
   const [branchId, setBranchId] = useState<string>("ALL");
@@ -63,6 +77,15 @@ export default function HotelPage() {
     type: "ok" | "err";
     text: string;
   } | null>(null);
+
+  // Modal Quản trị Phòng Hotel & In 80mm
+  const [roomModalOpen, setRoomModalOpen] = useState(false);
+  const [editingRoom, setEditingRoom] = useState<HotelRoomFormData | null>(
+    null,
+  );
+  const [printData, setPrintData] = useState<ServiceTicketPrintData | null>(
+    null,
+  );
 
   // Modal Đặt phòng / Check-in
   const [openCreate, setOpenCreate] = useState(false);
@@ -362,6 +385,44 @@ export default function HotelPage() {
     }
   };
 
+  const openHotelPrint = (
+    room: HotelRoomItem,
+    booking: HotelBookingItem,
+    mode: "CHECKIN_SLIP" | "INVOICE",
+  ) => {
+    const nights = Math.max(
+      1,
+      Math.ceil(
+        (new Date(booking.expectedCheckOutDate).getTime() -
+          new Date(booking.checkInDate).getTime()) /
+          (1000 * 60 * 60 * 24),
+      ),
+    );
+    const subtotal = nights * booking.pricePerNightSnapshot + booking.extraFee;
+    const depositUsed = booking.depositPaid ? booking.depositAmount : 0;
+
+    setPrintData({
+      mode,
+      category: "HOTEL",
+      ticketCode: booking.code,
+      branchName: `Golden Petshop - ${room.branch.code}`,
+      createdAt: booking.checkInDate,
+      customerName: booking.customer.name,
+      customerPhone: booking.customer.phone,
+      petName: booking.pet.name,
+      petBreedOrSpecies: booking.pet.breed || booking.pet.species,
+      petNote: booking.feedingInstruction,
+      itemTitle: `Phòng ${room.code} — ${room.name}`,
+      itemSubtitle: `Nhận: ${formatDateVn(booking.checkInDate)} · Trả DK: ${formatDateVn(booking.expectedCheckOutDate)}`,
+      unitPrice: booking.pricePerNightSnapshot,
+      quantityOrNights: nights,
+      subtotal,
+      depositPaidAmount: depositUsed,
+      finalAmount: subtotal - depositUsed,
+      paymentStatusLabel: booking.depositPaid ? "ĐÃ CỌC" : "CHƯA CỌC",
+    });
+  };
+
   const stats = useMemo(() => {
     const total = rooms.length;
     const available = rooms.filter(
@@ -428,6 +489,20 @@ export default function HotelPage() {
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
             Làm mới
           </button>
+
+          {canManageCatalog && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingRoom(null);
+                setRoomModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#14532D] text-[#14532D] hover:bg-[#14532D]/10 text-sm font-semibold cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Thêm phòng
+            </button>
+          )}
 
           <button
             onClick={() => openCreateModal()}
@@ -514,11 +589,26 @@ export default function HotelPage() {
                       {room.name}
                     </div>
                   </div>
-                  <span
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${badge.cls}`}
-                  >
-                    {badge.text}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {canManageCatalog && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingRoom(room as unknown as HotelRoomFormData);
+                          setRoomModalOpen(true);
+                        }}
+                        title="Chỉnh sửa phòng"
+                        className="p-1.5 rounded-lg border border-[#E6DEC8] bg-[#FFFDF9] hover:bg-[#F5EEDB] text-[#7A6A58] cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <span
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${badge.cls}`}
+                    >
+                      {badge.text}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between text-xs border-y border-[#E6DEC8] py-2">
@@ -607,6 +697,16 @@ export default function HotelPage() {
                         QR Cọc
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openHotelPrint(room, booking, "CHECKIN_SLIP")
+                      }
+                      title="In phiếu nhận bé 80mm"
+                      className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-[#E6DEC8] bg-[#FFFDF9] hover:bg-[#F5EEDB] text-[#2C241B] text-xs font-semibold cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                    </button>
                   </>
                 )}
 
@@ -627,6 +727,16 @@ export default function HotelPage() {
                         <QrCode className="w-3.5 h-3.5" />
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openHotelPrint(room, booking, "CHECKIN_SLIP")
+                      }
+                      title="In phiếu nhận bé 80mm"
+                      className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl border border-[#E6DEC8] bg-[#FFFDF9] hover:bg-[#F5EEDB] text-[#2C241B] text-xs font-semibold cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                    </button>
                     <button
                       onClick={() => {
                         setCheckoutBooking(booking);
@@ -1086,6 +1196,19 @@ export default function HotelPage() {
           </div>
         </div>
       )}
+
+      {/* Modal Quản trị Phòng Hotel & In Phiếu 80mm */}
+      <HotelRoomAdminModal
+        open={roomModalOpen}
+        branches={branches}
+        defaultBranchId={branchId}
+        editingRoom={editingRoom}
+        onNotify={notify}
+        onClose={() => setRoomModalOpen(false)}
+        onSaved={() => void loadOverview()}
+      />
+
+      <ServicePrintModal data={printData} onClose={() => setPrintData(null)} />
     </div>
   );
 }

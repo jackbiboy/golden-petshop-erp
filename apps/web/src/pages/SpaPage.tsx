@@ -4,8 +4,10 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  Pencil,
   Play,
   Plus,
+  Printer,
   QrCode,
   RefreshCw,
   Scissors,
@@ -14,7 +16,16 @@ import {
   UserCheck,
   X,
 } from "lucide-react";
+import { useAuth } from "@/contexts/AuthContext";
 import { useSocket } from "@/contexts/SocketContext";
+import {
+  ServicePrintModal,
+  type ServiceTicketPrintData,
+} from "@/components/services/ServicePrintModal";
+import {
+  SpaServiceAdminModal,
+  type SpaServiceAdminData,
+} from "@/components/services/SpaServiceAdminModal";
 import { CustomerPetPicker } from "../components/CustomerPetPicker";
 import { api, unwrap } from "../lib/api";
 import type {
@@ -70,6 +81,9 @@ const STATUS_COLUMNS: {
 
 export default function SpaPage() {
   const { socket } = useSocket();
+  const { user } = useAuth();
+  const canManageCatalog = user?.role === "ADMIN" || user?.role === "MANAGER";
+
   const [meta, setMeta] = useState<SpaMetaResponse>({
     services: [],
     branches: [],
@@ -85,6 +99,14 @@ export default function SpaPage() {
     type: "ok" | "err";
     text: string;
   } | null>(null);
+
+  // Modal Quản trị Dịch vụ Spa & In 80mm
+  const [serviceModalOpen, setServiceModalOpen] = useState(false);
+  const [editingService, setEditingService] =
+    useState<SpaServiceAdminData | null>(null);
+  const [printData, setPrintData] = useState<ServiceTicketPrintData | null>(
+    null,
+  );
 
   // Modal Tạo lịch hẹn
   const [openCreate, setOpenCreate] = useState(false);
@@ -344,6 +366,41 @@ export default function SpaPage() {
     }
   };
 
+  const openSpaPrint = (
+    item: SpaAppointmentItem,
+    mode: "CHECKIN_SLIP" | "INVOICE",
+  ) => {
+    const depositUsed = item.depositPaid ? item.depositAmount : 0;
+    setPrintData({
+      mode,
+      category: "SPA",
+      ticketCode: item.order?.orderCode || item.code,
+      branchName: `Golden Petshop - ${item.branch.code}`,
+      createdAt: item.scheduledAt,
+      customerName: item.customer.name,
+      customerPhone: item.customer.phone,
+      petName: item.pet.name,
+      petBreedOrSpecies: item.pet.species === "CAT" ? "Mèo" : "Chó",
+      petWeight: item.petWeightSnapshot,
+      petNote: item.note,
+      itemTitle: item.service.name,
+      itemSubtitle:
+        item.extraFee > 0 ? `Phụ phí: ${formatVnd(item.extraFee)}` : undefined,
+      unitPrice: item.totalAmount,
+      quantityOrNights: 1,
+      subtotal: item.totalAmount,
+      depositPaidAmount: depositUsed,
+      finalAmount: item.totalAmount - depositUsed,
+      paymentStatusLabel:
+        item.status === "PAID"
+          ? "ĐÃ THANH TOÁN"
+          : item.depositPaid
+            ? "ĐÃ CỌC"
+            : "CHƯA THU TIỀN",
+      staffName: item.groomer?.fullName ?? undefined,
+    });
+  };
+
   const paidAppointments = useMemo(
     () => appointments.filter((a) => a.status === "PAID"),
     [appointments],
@@ -390,6 +447,21 @@ export default function SpaPage() {
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
             Làm mới
           </button>
+
+          {canManageCatalog && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingService(null);
+                setServiceModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#14532D] text-[#14532D] hover:bg-[#14532D]/10 text-sm font-semibold transition cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Thêm dịch vụ Spa
+            </button>
+          )}
+
           <button
             onClick={openCreateModal}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#D98218] hover:bg-[#B86B11] text-white text-sm font-semibold shadow-sm transition cursor-pointer"
@@ -448,6 +520,31 @@ export default function SpaPage() {
             : `Xem đơn đã thu tiền (${paidAppointments.length})`}
         </button>
       </div>
+
+      {/* Thanh Quản trị Bảng giá Spa (chỉ Admin/Manager thấy) */}
+      {canManageCatalog && meta.services.length > 0 && (
+        <div className="bg-[#FFFDF9] p-3.5 rounded-2xl border border-[#E6DEC8] flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold text-[#7A6A58] mr-1">
+            Bảng giá Spa ({meta.services.length}):
+          </span>
+          {meta.services.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => {
+                setEditingService(s as unknown as SpaServiceAdminData);
+                setServiceModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#FBF7EE] border border-[#E6DEC8] hover:border-[#D98218] text-xs font-medium cursor-pointer"
+            >
+              <span>
+                {s.name} ({s.durationMinutes}p)
+              </span>
+              <Pencil className="w-3 h-3 text-[#D98218]" />
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Kanban 4 Bước Tiến trình */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -601,6 +698,26 @@ export default function SpaPage() {
                             Thanh toán POS
                           </button>
                         )}
+
+                        {(item.status === "CHECKED_IN" ||
+                          item.status === "IN_PROGRESS" ||
+                          item.status === "COMPLETED") && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openSpaPrint(
+                                item,
+                                item.status === "COMPLETED"
+                                  ? "INVOICE"
+                                  : "CHECKIN_SLIP",
+                              )
+                            }
+                            title="In phiếu 80mm"
+                            className="inline-flex items-center justify-center p-1.5 rounded-lg border border-[#E6DEC8] bg-[#FFFDF9] text-[#2C241B] hover:bg-[#F5EEDB] cursor-pointer"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))
@@ -628,11 +745,21 @@ export default function SpaPage() {
                   key={p.id}
                   className="p-3 rounded-xl bg-[#FBF7EE] border border-[#E6DEC8] text-xs space-y-1"
                 >
-                  <div className="flex justify-between font-bold">
+                  <div className="flex justify-between items-center font-bold">
                     <span>{p.code}</span>
-                    <span className="text-[#14532D]">
-                      {formatVnd(p.totalAmount)}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[#14532D]">
+                        {formatVnd(p.totalAmount)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openSpaPrint(p, "INVOICE")}
+                        title="In lại hóa đơn 80mm"
+                        className="p-1 rounded border border-[#E6DEC8] bg-white hover:bg-[#F5EEDB] cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                   <div>
                     Bé {p.pet.name} ({p.petWeightSnapshot}kg) · {p.service.name}
@@ -1032,6 +1159,17 @@ export default function SpaPage() {
           </div>
         </div>
       )}
+
+      {/* Modal Quản trị Dịch vụ Spa & In Phiếu 80mm */}
+      <SpaServiceAdminModal
+        open={serviceModalOpen}
+        editingService={editingService}
+        onNotify={notify}
+        onClose={() => setServiceModalOpen(false)}
+        onSaved={() => void loadData()}
+      />
+
+      <ServicePrintModal data={printData} onClose={() => setPrintData(null)} />
     </div>
   );
 }

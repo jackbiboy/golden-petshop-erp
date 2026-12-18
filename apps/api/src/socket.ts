@@ -1,13 +1,14 @@
 import type { Server as HttpServer } from "http";
 import { Server as SocketIOServer } from "socket.io";
 import { env } from "./config/env";
+import { getAllowedOrigins } from "./config/security";
 
 let io: SocketIOServer | null = null;
 
 export const initSocket = (httpServer: HttpServer): SocketIOServer => {
   io = new SocketIOServer(httpServer, {
     cors: {
-      origin: env.CLIENT_URL,
+      origin: getAllowedOrigins(),
       credentials: true,
       methods: ["GET", "POST"],
     },
