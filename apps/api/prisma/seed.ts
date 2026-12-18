@@ -234,22 +234,25 @@ async function main() {
       data: {
         name: "Chị Lan Anh",
         phone: "0909123456",
+        gender: "CHI",
         points: 150,
+        tags: ["VIP", "Spa định kỳ"],
+        note: "Khách quen hay đặt lịch cuối tuần",
         pets: {
           create: [
             {
               name: "Milo",
-              species: "Chó",
+              species: "DOG",
               breed: "Poodle",
-              weightKg: 4.5,
-              notes: "Dị ứng thịt gà, thích vị cá hồi",
+              weight: 4.5,
+              note: "Dị ứng thịt gà, thích vị cá hồi",
             },
             {
               name: "Mướp",
-              species: "Mèo",
+              species: "CAT",
               breed: "Anh Lông Ngắn",
-              weightKg: 3.8,
-              notes: "Đang ăn hạt Royal Canin Indoor",
+              weight: 3.8,
+              note: "Đang ăn hạt Royal Canin Indoor",
             },
           ],
         },
