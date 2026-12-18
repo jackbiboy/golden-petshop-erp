@@ -1,0 +1,78 @@
+name: CI — Golden Petshop ERP & POS
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  backend-check:
+    name: API · Prisma, TypeCheck & Vitest
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/golden_petshop
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/golden_petshop
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install API dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          elif [ -f ../../package-lock.json ]; then
+            npm ci --prefix ../..
+          else
+            npm install
+          fi
+
+      - name: Validate Prisma schema & generate client
+        run: |
+          npx prisma validate
+          npx prisma generate
+
+      - name: TypeScript type check
+        run: npx tsc --noEmit
+
+      - name: Run unit tests (Vitest)
+        run: npm test
+
+  frontend-check:
+    name: Web · TypeCheck & Vite Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Web dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          elif [ -f ../../package-lock.json ]; then
+            npm ci --prefix ../..
+          else
+            npm install
+          fi
+
+      - name: Build Frontend (tsc -b && vite build)
+        run: npm run build

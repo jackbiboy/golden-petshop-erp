@@ -11,6 +11,8 @@ import posRoutes from "./modules/pos/pos.routes";
 import attendanceRoutes from "./modules/attendance/attendance.routes";
 import customerRoutes from "./modules/customers/customer.routes";
 import { reportsRouter } from "./modules/reports/reports.routes";
+import spaRoutes from "./modules/spa/spa.routes";
+import hotelRoutes from "./modules/hotel/hotel.routes";
 
 const app = express();
 
@@ -33,6 +35,8 @@ app.use("/api/pos", posRoutes);
 app.use("/api/attendance", attendanceRoutes);
 app.use("/api/customers", customerRoutes);
 app.use("/api/reports", reportsRouter);
+app.use("/api/spa", spaRoutes);
+app.use("/api/hotel", hotelRoutes);
 
 // Health Check Endpoint (Kiểm tra Server + Kết nối PostgreSQL)
 app.get("/api/health", async (_req: Request, res: Response) => {

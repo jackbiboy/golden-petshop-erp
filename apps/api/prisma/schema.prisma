@@ -50,24 +50,30 @@ model Branch {
   orders          Order[]
   attendances     AttendanceLog[]
   createdAt       DateTime          @default(now())
+  spaAppointments SpaAppointment[]
+  hotelRooms      HotelRoom[]
+  hotelBookings   HotelBooking[]
 }
 
 model User {
-  id           String          @id @default(uuid())
-  username     String          @unique
-  passwordHash String
-  fullName     String
-  phone        String?
-  role         Role            @default(STAFF)
-  baseSalary   Decimal         @default(0) @db.Decimal(12, 2)
-  branchId     String?
-  branch       Branch?         @relation(fields: [branchId], references: [id])
-  orders       Order[]
-  attendances  AttendanceLog[]
-  auditLogs    AuditLog[]
+  id                String           @id @default(uuid())
+  username          String           @unique
+  passwordHash      String
+  fullName          String
+  phone             String?
+  role              Role             @default(STAFF)
+  baseSalary        Decimal          @default(0) @db.Decimal(12, 2)
+  branchId          String?
+  branch            Branch?          @relation(fields: [branchId], references: [id])
+  orders            Order[]
+  attendances       AttendanceLog[]
+  auditLogs         AuditLog[]
   trustedDeviceId   String?
   trustedDeviceName String?
-  createdAt    DateTime        @default(now())
+  createdAt         DateTime         @default(now())
+  spaAppointments   SpaAppointment[] @relation("GroomerAppointments")
+  hotelBookings     HotelBooking[]   @relation("HotelStaffBookings")
+  hotelCareLogs     HotelCareLog[]
 }
 
 model Product {
@@ -110,50 +116,56 @@ model BranchInventory {
 }
 
 model Customer {
-  id        String   @id @default(cuid()) // hoặc @default(uuid()) giữ nguyên như hiện tại của bạn
-  phone     String   @unique
-  name      String
-  gender    String   @default("ANH") // Hoặc enum Gender (ANH | CHI) giữ nguyên của bạn
-  points    Int      @default(0)
-  tags      String[] @default([])    // <-- THÊM MỚI: Nhãn CRM (VD: ["Khách sỉ", "Hỏi Spa"])
-  note      String?                  // <-- THÊM MỚI: Ghi chú CSKH
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  pets      Pet[]
-  orders    Order[]
+  id              String           @id @default(cuid()) // hoặc @default(uuid()) giữ nguyên như hiện tại của bạn
+  phone           String           @unique
+  name            String
+  gender          String           @default("ANH") // Hoặc enum Gender (ANH | CHI) giữ nguyên của bạn
+  points          Int              @default(0)
+  tags            String[]         @default([]) // <-- THÊM MỚI: Nhãn CRM (VD: ["Khách sỉ", "Hỏi Spa"])
+  note            String? // <-- THÊM MỚI: Ghi chú CSKH
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @default(now()) @updatedAt
+  spaAppointments SpaAppointment[]
+  hotelBookings   HotelBooking[]
+  pets            Pet[]
+  orders          Order[]
 }
 
 model Pet {
-  id         String    @id @default(cuid()) // Giữ nguyên kiểu ID hiện tại của bạn
-  customerId String
-  customer   Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  name       String
-  species    String    @default("DOG") // DOG | CAT | OTHER (Hoặc giữ nguyên kiểu hiện tại)
-  breed      String?   // Giống: Poodle, Corgi, Mèo Anh lông ngắn...
-  weight     Float?    // Cân nặng (kg) - rất quan trọng để tính giá Spa/Hotel ở Ngày 5
-  birthDate  DateTime?
-  note       String?   // Lưu ý: Dị ứng, tiêm phòng, tính cách khi cắt tỉa...
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  id              String           @id @default(cuid()) // Giữ nguyên kiểu ID hiện tại của bạn
+  customerId      String
+  customer        Customer         @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  name            String
+  species         String           @default("DOG") // DOG | CAT | OTHER (Hoặc giữ nguyên kiểu hiện tại)
+  breed           String? // Giống: Poodle, Corgi, Mèo Anh lông ngắn...
+  weight          Float? // Cân nặng (kg) - rất quan trọng để tính giá Spa/Hotel ở Ngày 5
+  birthDate       DateTime?
+  note            String? // Lưu ý: Dị ứng, tiêm phòng, tính cách khi cắt tỉa...
+  spaAppointments SpaAppointment[]
+  hotelBookings   HotelBooking[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @default(now()) @updatedAt
 }
 
 model Order {
-  id               String        @id @default(uuid())
-  orderCode        String        @unique
+  id               String          @id @default(uuid())
+  orderCode        String          @unique
   branchId         String
-  branch           Branch        @relation(fields: [branchId], references: [id])
+  branch           Branch          @relation(fields: [branchId], references: [id])
   staffId          String
-  staff            User          @relation(fields: [staffId], references: [id])
+  staff            User            @relation(fields: [staffId], references: [id])
   customerId       String?
-  customer         Customer?     @relation(fields: [customerId], references: [id])
-  totalAmount      Decimal       @db.Decimal(12, 2)
-  shippingFee      Decimal       @default(0) @db.Decimal(12, 2)
+  customer         Customer?       @relation(fields: [customerId], references: [id])
+  totalAmount      Decimal         @db.Decimal(12, 2)
+  shippingFee      Decimal         @default(0) @db.Decimal(12, 2)
   shippingProvider String?
   paymentMethod    PaymentMethod
-  paymentStatus    PaymentStatus @default(PENDING)
+  paymentStatus    PaymentStatus   @default(PENDING)
   items            OrderItem[]
-  createdAt        DateTime      @default(now())
+  orderType        OrderType       @default(RETAIL)
+  spaAppointment   SpaAppointment?
+  hotelBooking     HotelBooking?
+  createdAt        DateTime        @default(now())
 }
 
 model OrderItem {
@@ -167,17 +179,17 @@ model OrderItem {
 }
 
 model AttendanceLog {
-  id          String   @id @default(uuid())
+  id          String         @id @default(uuid())
   userId      String
-  user        User     @relation(fields: [userId], references: [id])
+  user        User           @relation(fields: [userId], references: [id])
   branchId    String
-  branch      Branch   @relation(fields: [branchId], references: [id])
-  checkInTime DateTime @default(now())
+  branch      Branch         @relation(fields: [branchId], references: [id])
+  checkInTime DateTime       @default(now())
   ipAddress   String
-  isValidIp   Boolean  @default(false)
+  isValidIp   Boolean        @default(false)
   note        String?
   type        AttendanceType @default(CHECK_IN)
-  deviceName String?
+  deviceName  String?
 }
 
 model AuditLog {
@@ -189,4 +201,178 @@ model AuditLog {
   details   Json?
   ipAddress String?
   createdAt DateTime @default(now())
+}
+
+// ==========================================
+// NGÀY 5: SPA - GROOMING & PET HOTEL
+// ==========================================
+
+enum OrderType {
+  RETAIL
+  SPA
+  HOTEL
+}
+
+enum SpaStatus {
+  BOOKED
+  CHECKED_IN
+  IN_PROGRESS
+  COMPLETED
+  PAID
+  CANCELLED
+}
+
+enum HotelRoomType {
+  STANDARD_DOG
+  VIP_DOG
+  STANDARD_CAT
+  VIP_CAT
+}
+
+enum HotelBookingStatus {
+  RESERVED
+  CHECKED_IN
+  CHECKED_OUT
+  CANCELLED
+}
+
+enum HotelCareLogType {
+  FEEDING
+  POTTY
+  PLAY
+  HEALTH_CHECK
+  MEDICATION
+}
+
+model SpaService {
+  id              String   @id @default(cuid())
+  code            String   @unique
+  name            String
+  description     String?
+  durationMinutes Int      @default(60)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  tiers        SpaServiceTier[]
+  appointments SpaAppointment[]
+}
+
+model SpaServiceTier {
+  id        String @id @default(cuid())
+  serviceId String
+  species   String @default("ALL") // "DOG" | "CAT" | "ALL"
+  minWeight Float  @default(0)
+  maxWeight Float
+  price     Int // VND
+
+  service SpaService @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@index([serviceId, species])
+}
+
+model SpaAppointment {
+  id                String    @id @default(cuid())
+  code              String    @unique
+  branchId          String
+  customerId        String
+  petId             String
+  serviceId         String
+  groomerId         String?
+  scheduledAt       DateTime
+  checkedInAt       DateTime?
+  startedAt         DateTime?
+  completedAt       DateTime?
+  petWeightSnapshot Float
+  servicePrice      Int
+  extraFee          Int       @default(0)
+  discountAmount    Int       @default(0)
+  depositAmount     Int       @default(0)
+  depositPaid       Boolean   @default(false)
+  totalAmount       Int
+  status            SpaStatus @default(BOOKED)
+  note              String?
+  orderId           String?   @unique
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  branch   Branch     @relation(fields: [branchId], references: [id])
+  customer Customer   @relation(fields: [customerId], references: [id])
+  pet      Pet        @relation(fields: [petId], references: [id])
+  service  SpaService @relation(fields: [serviceId], references: [id])
+  groomer  User?      @relation("GroomerAppointments", fields: [groomerId], references: [id])
+  order    Order?     @relation(fields: [orderId], references: [id])
+
+  @@index([branchId, scheduledAt])
+  @@index([status])
+}
+
+model HotelRoom {
+  id            String        @id @default(cuid())
+  branchId      String
+  code          String
+  name          String
+  roomType      HotelRoomType
+  species       String        @default("ALL") // "DOG" | "CAT" | "ALL"
+  maxWeight     Float         @default(15)
+  pricePerNight Int // VND
+  isActive      Boolean       @default(true)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  branch   Branch         @relation(fields: [branchId], references: [id])
+  bookings HotelBooking[]
+
+  @@unique([branchId, code])
+  @@index([branchId, isActive])
+}
+
+model HotelBooking {
+  id                    String             @id @default(cuid())
+  code                  String             @unique
+  branchId              String
+  roomId                String
+  customerId            String
+  petId                 String
+  staffId               String?
+  checkInDate           DateTime
+  expectedCheckOutDate  DateTime
+  actualCheckOutDate    DateTime?
+  pricePerNightSnapshot Int
+  depositAmount         Int                @default(0)
+  depositPaid           Boolean            @default(false)
+  extraFee              Int                @default(0)
+  totalAmount           Int                @default(0)
+  status                HotelBookingStatus @default(RESERVED)
+  feedingInstruction    String?
+  belongings            String?
+  note                  String?
+  orderId               String?            @unique
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+
+  branch   Branch         @relation(fields: [branchId], references: [id])
+  room     HotelRoom      @relation(fields: [roomId], references: [id])
+  customer Customer       @relation(fields: [customerId], references: [id])
+  pet      Pet            @relation(fields: [petId], references: [id])
+  staff    User?          @relation("HotelStaffBookings", fields: [staffId], references: [id])
+  order    Order?         @relation(fields: [orderId], references: [id])
+  careLogs HotelCareLog[]
+
+  @@index([branchId, status])
+  @@index([roomId, checkInDate, expectedCheckOutDate])
+}
+
+model HotelCareLog {
+  id        String           @id @default(cuid())
+  bookingId String
+  staffId   String
+  logType   HotelCareLogType
+  content   String
+  loggedAt  DateTime         @default(now())
+
+  booking HotelBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  staff   User         @relation(fields: [staffId], references: [id])
+
+  @@index([bookingId, loggedAt])
 }
