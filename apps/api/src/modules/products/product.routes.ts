@@ -5,13 +5,27 @@ import { productController } from "./product.controller";
 
 const router = Router();
 
-// Tất cả API sản phẩm đều bắt buộc đăng nhập
 router.use(requireAuth);
 
-// Tìm kiếm sản phẩm (không dấu / barcode / SKU)
 router.get("/", productController.search);
+router.get("/alerts", productController.alerts);
 
-// Xả bao 10kg -> túi 1kg (Chặn ACCOUNTANT chỉ xem số liệu, cho phép ADMIN, MANAGER, STAFF)
+router.get(
+  "/stocktakes",
+  requireRoles("ADMIN", "MANAGER", "ACCOUNTANT"),
+  productController.listStocktakes,
+);
+router.get(
+  "/stocktakes/batches",
+  requireRoles("ADMIN", "MANAGER"),
+  productController.stocktakeBatches,
+);
+router.post(
+  "/stocktakes",
+  requireRoles("ADMIN", "MANAGER"),
+  productController.createStocktake,
+);
+
 router.post(
   "/break-bulk",
   requireRoles("ADMIN", "MANAGER", "STAFF"),
