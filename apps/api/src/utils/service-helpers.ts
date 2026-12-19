@@ -69,19 +69,18 @@ export function getVnDayRange(dateStr?: string): {
   end: Date;
   yyyymmdd: string;
 } {
-  const target = dateStr
-    ? new Date(`${dateStr}T00:00:00+07:00`)
-    : new Date(
-        new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh" }),
-      );
+  const vnDateStr =
+    dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())
+      ? dateStr.trim()
+      : new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Ho_Chi_Minh",
+        }).format(dateStr ? new Date(dateStr) : new Date());
 
-  const yyyy = target.getFullYear();
-  const mm = String(target.getMonth() + 1).padStart(2, "0");
-  const dd = String(target.getDate()).padStart(2, "0");
+  const start = new Date(`${vnDateStr}T00:00:00.000+07:00`);
+  const end = new Date(`${vnDateStr}T23:59:59.999+07:00`);
+  const yyyymmdd = vnDateStr.replace(/-/g, "");
 
-  const start = new Date(`${yyyy}-${mm}-${dd}T00:00:00.000+07:00`);
-  const end = new Date(`${yyyy}-${mm}-${dd}T23:59:59.999+07:00`);
-  return { start, end, yyyymmdd: `${yyyy}${mm}${dd}` };
+  return { start, end, yyyymmdd };
 }
 
 /**
