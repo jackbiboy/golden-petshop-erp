@@ -231,12 +231,17 @@ export async function createHotelRoom(req: Request, res: Response) {
         .status(400)
         .json({ success: false, message: "Thiếu chi nhánh." });
 
+    const roomType = (input.roomType ?? input.type) as HotelRoomType;
+    const roomCode = (
+      input.code?.trim() || `PH-${Date.now().toString().slice(-4)}`
+    ).toUpperCase();
+
     const room = await prisma.hotelRoom.create({
       data: {
         branchId,
-        code: input.code.toUpperCase().trim(),
+        code: roomCode,
         name: input.name,
-        roomType: input.roomType as HotelRoomType,
+        roomType,
         species: input.species,
         maxWeight: input.maxWeight,
         pricePerNight: input.pricePerNight,

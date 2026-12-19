@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { BedDouble, X } from "lucide-react";
 import { api, unwrap } from "@/lib/api";
 import type { BranchItem } from "@/types/services";
+import { getErrorMessage } from "@/lib/api";
 
 export type HotelRoomType =
   | "STANDARD_DOG"
@@ -98,36 +99,31 @@ export function HotelRoomAdminModal({
     setSaving(true);
     try {
       if (editingRoom) {
-        await unwrap(
-          api.patch(`/hotel/rooms/${editingRoom.id}`, {
-            name: name.trim(),
-            type,
-            pricePerNight: Number(pricePerNight),
-            isActive,
-          }),
-        );
+        const res = await api.patch(`/hotel/rooms/${editingRoom.id}`, {
+          name: name.trim(),
+          roomType: type,
+          pricePerNight: Number(pricePerNight),
+          isActive,
+        });
+        unwrap(res.data);
         onNotify("ok", "Đã cập nhật thông tin phòng!");
       } else {
-        await unwrap(
-          api.post("/hotel/rooms", {
-            branchId,
-            code: code.trim() || undefined,
-            name: name.trim(),
-            type,
-            species,
-            maxWeight: Number(maxWeight),
-            pricePerNight: Number(pricePerNight),
-          }),
-        );
+        const res = await api.post("/hotel/rooms", {
+          branchId,
+          code: code.trim() || undefined,
+          name: name.trim(),
+          roomType: type,
+          species,
+          maxWeight: Number(maxWeight),
+          pricePerNight: Number(pricePerNight),
+        });
+        unwrap(res.data);
         onNotify("ok", "Đã thêm phòng Hotel mới!");
       }
       onSaved();
       onClose();
     } catch (err) {
-      onNotify(
-        "err",
-        err instanceof Error ? err.message : "Không thể lưu phòng.",
-      );
+      onNotify("err", getErrorMessage(err));
     } finally {
       setSaving(false);
     }

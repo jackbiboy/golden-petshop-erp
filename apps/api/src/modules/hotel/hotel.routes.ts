@@ -19,12 +19,24 @@ import {
 } from "./hotel.controller";
 
 const router = Router();
-const updateHotelRoomSchema = z.object({
-  name: z.string().trim().min(1, "Tên/Mã phòng không được để trống"),
-  type: z.enum(["STANDARD_DOG", "VIP_DOG", "STANDARD_CAT", "VIP_CAT"]),
-  pricePerNight: z.coerce.number().positive("Giá phòng phải > 0"),
-  isActive: z.boolean().optional(),
-});
+
+const updateHotelRoomSchema = z
+  .object({
+    name: z.string().trim().min(1, "Tên/Mã phòng không được để trống"),
+    roomType: z
+      .enum(["STANDARD_DOG", "VIP_DOG", "STANDARD_CAT", "VIP_CAT"])
+      .optional(),
+    type: z
+      .enum(["STANDARD_DOG", "VIP_DOG", "STANDARD_CAT", "VIP_CAT"])
+      .optional(),
+    pricePerNight: z.coerce.number().positive("Giá phòng phải > 0"),
+    isActive: z.boolean().optional(),
+  })
+  .refine((d) => Boolean(d.roomType || d.type), {
+    message: "Vui lòng chọn loại phòng",
+    path: ["roomType"],
+  });
+
 router.use(requireAuth);
 router.patch(
   "/rooms/:id",
@@ -53,7 +65,7 @@ router.patch(
         where: { id },
         data: {
           name: parsed.data.name,
-          type: parsed.data.type,
+          roomType: (parsed.data.roomType ?? parsed.data.type)!,
           pricePerNight: parsed.data.pricePerNight,
           ...(typeof parsed.data.isActive === "boolean"
             ? { isActive: parsed.data.isActive }
