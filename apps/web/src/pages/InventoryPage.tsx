@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -112,6 +113,8 @@ function getExpiryBadge(expiryDate: string | null) {
 export function InventoryPage() {
   const { user } = useAuth();
   const toast = useToast();
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
 
   const canViewCostPrice = user?.role !== "STAFF";
   const canCreateStocktake = user?.role === "ADMIN" || user?.role === "MANAGER";
@@ -165,30 +168,27 @@ export function InventoryPage() {
   const [bulkQuantity, setBulkQuantity] = useState("1");
   const [breakingBulk, setBreakingBulk] = useState(false);
 
-  const fetchCatalogAndProducts = useCallback(
-    async (q = "") => {
-      setLoading(true);
-      try {
-        const [fullRes, filteredRes] = await Promise.all([
-          api.get<ApiEnvelope<Product[]>>("/products"),
-          q.trim()
-            ? api.get<ApiEnvelope<Product[]>>("/products", {
-                params: { q: q.trim() },
-              })
-            : Promise.resolve(null),
-        ]);
+  const fetchCatalogAndProducts = useCallback(async (q = "") => {
+    setLoading(true);
+    try {
+      const [fullRes, filteredRes] = await Promise.all([
+        api.get<ApiEnvelope<Product[]>>("/products"),
+        q.trim()
+          ? api.get<ApiEnvelope<Product[]>>("/products", {
+              params: { q: q.trim() },
+            })
+          : Promise.resolve(null),
+      ]);
 
-        const fullList = unwrap(fullRes.data);
-        setCatalog(fullList);
-        setProducts(filteredRes ? unwrap(filteredRes.data) : fullList);
-      } catch (err) {
-        toast.error("Không tải được tồn kho", getErrorMessage(err));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [toast],
-  );
+      const fullList = unwrap(fullRes.data);
+      setCatalog(fullList);
+      setProducts(filteredRes ? unwrap(filteredRes.data) : fullList);
+    } catch (err) {
+      toastRef.current.error("Không tải được tồn kho", getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   const fetchAlerts = useCallback(
     async (days: AlertDaysFilter = alertDays) => {
@@ -200,12 +200,15 @@ export function InventoryPage() {
         );
         setAlerts(unwrap(data));
       } catch (err) {
-        toast.error("Không tải được cảnh báo kho", getErrorMessage(err));
+        toastRef.current.error(
+          "Không tải được cảnh báo kho",
+          getErrorMessage(err),
+        );
       } finally {
         setLoadingAlerts(false);
       }
     },
-    [alertDays, toast],
+    [alertDays],
   );
 
   const fetchStocktakeData = useCallback(
@@ -233,12 +236,15 @@ export function InventoryPage() {
           setCandidateBatches(payload.batches);
         }
       } catch (err) {
-        toast.error("Không tải được dữ liệu kiểm kho", getErrorMessage(err));
+        toastRef.current.error(
+          "Không tải được dữ liệu kiểm kho",
+          getErrorMessage(err),
+        );
       } finally {
         setLoadingStocktakes(false);
       }
     },
-    [canViewStocktakes, canCreateStocktake, toast],
+    [canViewStocktakes, canCreateStocktake],
   );
 
   useEffect(() => {
