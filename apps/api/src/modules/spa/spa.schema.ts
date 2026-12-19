@@ -42,14 +42,15 @@ export const checkoutSpaSchema = z.object({
 });
 
 export const createSpaServiceSchema = z.object({
-  code: z.string().min(2, "Mã dịch vụ tối thiểu 2 ký tự"),
-  name: z.string().min(2, "Tên dịch vụ tối thiểu 2 ký tự"),
+  code: z.string().trim().min(2, "Mã dịch vụ tối thiểu 2 ký tự").optional(),
+  name: z.string().trim().min(2, "Tên dịch vụ tối thiểu 2 ký tự"),
   description: z.string().optional().nullable(),
-  durationMinutes: z.coerce.number().int().min(15).default(60),
+  durationMinutes: z.coerce.number().int().min(15).optional(),
+  durationMins: z.coerce.number().int().min(15).optional(),
   tiers: z
     .array(
       z.object({
-        species: z.enum(["ALL", "DOG", "CAT"]).default("ALL"),
+        species: z.enum(["ALL", "DOG", "CAT", "OTHER"]).default("ALL"),
         minWeight: z.coerce.number().min(0),
         maxWeight: z.coerce.number().positive(),
         price: z.coerce.number().int().min(0),

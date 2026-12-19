@@ -212,7 +212,13 @@ export async function getSpaAppointments(req: Request, res: Response) {
       include: {
         branch: { select: { id: true, code: true, name: true } },
         customer: {
-          select: { id: true, name: true, phone: true, gender: true, points: true },
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            gender: true,
+            points: true,
+          },
         },
         pet: {
           select: {
@@ -359,7 +365,13 @@ export async function createSpaAppointment(req: Request, res: Response) {
         include: {
           branch: { select: { id: true, code: true, name: true } },
           customer: {
-            select: { id: true, name: true, phone: true, gender: true, points: true },
+            select: {
+              id: true,
+              name: true,
+              phone: true,
+              gender: true,
+              points: true,
+            },
           },
           pet: {
             select: {
@@ -470,7 +482,13 @@ export async function updateSpaAppointmentStatus(req: Request, res: Response) {
       include: {
         branch: { select: { id: true, code: true, name: true } },
         customer: {
-          select: { id: true, name: true, phone: true, gender: true, points: true },
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            gender: true,
+            points: true,
+          },
         },
         pet: {
           select: {
@@ -605,7 +623,13 @@ export async function confirmSpaDeposit(req: Request, res: Response) {
       include: {
         branch: { select: { id: true, code: true, name: true } },
         customer: {
-          select: { id: true, name: true, phone: true, gender: true, points: true },
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            gender: true,
+            points: true,
+          },
         },
         pet: {
           select: {
@@ -988,14 +1012,25 @@ export async function createSpaService(req: Request, res: Response) {
         .json({ success: false, message: parsed.error.issues[0]?.message });
     }
 
-    const { code, name, description, durationMinutes, tiers } = parsed.data;
+    const { code, name, description, durationMinutes, durationMins, tiers } =
+      parsed.data;
+    const serviceCode = (
+      code?.trim() || `SVC-${Date.now().toString().slice(-5)}`
+    ).toUpperCase();
+    const finalDuration = durationMinutes ?? durationMins ?? 60;
+
     const service = await prisma.spaService.create({
       data: {
-        code: code.toUpperCase().trim(),
+        code: serviceCode,
         name,
         description: description ?? null,
-        durationMinutes,
-        tiers: { create: tiers },
+        durationMinutes: finalDuration,
+        tiers: {
+          create: tiers.map((t) => ({
+            ...t,
+            species: t.species === "OTHER" ? "ALL" : t.species,
+          })),
+        },
       },
       include: { tiers: true },
     });

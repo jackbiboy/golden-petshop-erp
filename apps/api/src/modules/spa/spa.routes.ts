@@ -18,7 +18,7 @@ import {
 
 const router = Router();
 const spaTierInputSchema = z.object({
-  species: z.enum(["DOG", "CAT", "OTHER"]).default("DOG"),
+  species: z.enum(["DOG", "CAT", "ALL", "OTHER"]).default("DOG"),
   minWeight: z.coerce.number().min(0),
   maxWeight: z.coerce.number().positive(),
   price: z.coerce.number().nonnegative(),
@@ -27,7 +27,8 @@ const spaTierInputSchema = z.object({
 const updateSpaServiceSchema = z.object({
   name: z.string().trim().min(2, "Tên dịch vụ tối thiểu 2 ký tự"),
   description: z.string().trim().optional().nullable(),
-  durationMins: z.coerce.number().int().min(15).max(480),
+  durationMinutes: z.coerce.number().int().min(15).max(480).optional(),
+  durationMins: z.coerce.number().int().min(15).max(480).optional(),
   isActive: z.boolean().optional(),
   tiers: z
     .array(spaTierInputSchema)
@@ -50,7 +51,15 @@ router.patch(
         });
       }
 
-      const { name, description, durationMins, isActive, tiers } = parsed.data;
+      const {
+        name,
+        description,
+        durationMinutes,
+        durationMins,
+        isActive,
+        tiers,
+      } = parsed.data;
+      const finalDuration = durationMinutes ?? durationMins ?? 60;
 
       // Validate minWeight < maxWeight cho từng tier
       const invalidTier = tiers.find((t) => t.minWeight >= t.maxWeight);
@@ -77,11 +86,11 @@ router.patch(
           data: {
             name,
             description: description ?? null,
-            durationMins,
+            durationMinutes: finalDuration,
             ...(typeof isActive === "boolean" ? { isActive } : {}),
             tiers: {
               create: tiers.map((t) => ({
-                species: t.species,
+                species: t.species === "OTHER" ? "ALL" : t.species,
                 minWeight: t.minWeight,
                 maxWeight: t.maxWeight,
                 price: t.price,

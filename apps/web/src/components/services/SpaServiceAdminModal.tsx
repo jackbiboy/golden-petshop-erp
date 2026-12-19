@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Plus, Sparkles, Trash2, X } from "lucide-react";
-import { api, unwrap } from "@/lib/api";
+import { api, getErrorMessage, unwrap } from "@/lib/api";
 
 export interface SpaTierForm {
   species: "DOG" | "CAT" | "ALL" | "OTHER";
@@ -107,7 +107,7 @@ export function SpaServiceAdminModal({
         durationMinutes: Number(durationMins),
         isActive,
         tiers: tiers.map((t) => ({
-          species: t.species === "ALL" ? "DOG" : t.species,
+          species: t.species,
           minWeight: Number(t.minWeight),
           maxWeight: Number(t.maxWeight),
           price: Number(t.price),
@@ -124,10 +124,7 @@ export function SpaServiceAdminModal({
       onSaved();
       onClose();
     } catch (err) {
-      onNotify(
-        "err",
-        err instanceof Error ? err.message : "Không thể lưu dịch vụ Spa.",
-      );
+      onNotify("err", getErrorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -233,7 +230,7 @@ export function SpaServiceAdminModal({
                   >
                     <option value="DOG">Chó (DOG)</option>
                     <option value="CAT">Mèo (CAT)</option>
-                    <option value="OTHER">Khác</option>
+                    <option value="ALL">Tất cả (ALL)</option>
                   </select>
 
                   <input
