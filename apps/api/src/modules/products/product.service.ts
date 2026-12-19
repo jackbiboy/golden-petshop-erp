@@ -2,7 +2,14 @@ import { Prisma, type Role } from "@prisma/client";
 import { prisma } from "../../config/prisma";
 import { AppError } from "../../utils/appError";
 import { removeVietnameseTones } from "../../utils/vietnamese";
-import type { BreakBulkInput, SearchProductsQuery } from "./product.schema";
+import type {
+  BreakBulkInput,
+  CreateStocktakeInput,
+  InventoryAlertsQuery,
+  ListStocktakesQuery,
+  SearchProductsQuery,
+  StocktakeBatchesQuery,
+} from "./product.schema";
 
 interface AuthContext {
   userId: string;
@@ -11,14 +18,24 @@ interface AuthContext {
   ipAddress?: string;
 }
 
+const generateStocktakeCode = (branchCode: string): string => {
+  const now = new Date();
+  const ymd = now.toISOString().slice(0, 10).replace(/-/g, "");
+  const random = Math.random().toString(36).substring(2, 6).toUpperCase();
+  return `KK-${branchCode}-${ymd}-${random}`;
+};
+
 export const productService = {
   /**
-   * Tìm kiếm sản phẩm (không dấu / barcode / SKU) + Tồn kho theo chi nhánh
+   * Tìm kiếm sản phẩm + tồn kho theo chi nhánh
    * Chặn tuyệt đối costPrice ở tầng Prisma select nếu role === 'STAFF'
    */
   async searchProducts(query: SearchProductsQuery, auth: AuthContext) {
     const canViewCostPrice = auth.role !== "STAFF";
-    const targetBranchId = query.branchId ?? auth.userBranchId;
+    const targetBranchId =
+      auth.role === "ADMIN" || auth.role === "ACCOUNTANT"
+        ? (query.branchId ?? auth.userBranchId)
+        : auth.userBranchId;
 
     const rawKeyword = query.q.trim();
     const normalizedKeyword = removeVietnameseTones(rawKeyword);
@@ -41,7 +58,6 @@ export const productService = {
         },
       ];
 
-      // Hỗ trợ tìm nhiều từ khóa rời nhau trong searchKeywords (VD: "hat canin")
       const tokens = normalizedKeyword.split(" ").filter(Boolean);
       if (tokens.length > 1) {
         orFilters.push({
@@ -64,10 +80,11 @@ export const productService = {
         searchKeywords: true,
         category: true,
         unit: true,
-        costPrice: canViewCostPrice, // 👈 STAFF => false: DB không trả trường này
+        costPrice: canViewCostPrice,
         sellPrice: true,
         parentId: true,
         conversionRate: true,
+        minStock: true,
         createdAt: true,
         batches: {
           orderBy: { expiryDate: "asc" },
@@ -91,7 +108,6 @@ export const productService = {
       orderBy: { name: "asc" },
     });
 
-    // Làm phẳng tồn kho tổng và giữ chi tiết lô (để POS & Kho dễ hiển thị)
     return products.map((p) => {
       const batchDetails = p.batches
         .map((b) => {
@@ -120,6 +136,7 @@ export const productService = {
         sellPrice: Number(p.sellPrice),
         parentId: p.parentId,
         conversionRate: p.conversionRate,
+        minStock: p.minStock,
         totalStock,
         batches: batchDetails,
       };
@@ -127,10 +144,435 @@ export const productService = {
   },
 
   /**
+   * Cảnh báo Kho thông minh FEFO (30 / 60 ngày) + Low Stock
+   */
+  async getInventoryAlerts(query: InventoryAlertsQuery, auth: AuthContext) {
+    const targetBranchId =
+      auth.role === "ADMIN" || auth.role === "ACCOUNTANT"
+        ? (query.branchId ?? auth.userBranchId)
+        : auth.userBranchId;
+
+    const now = new Date();
+    const startOfToday = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+    );
+    const cutoffDate = new Date(startOfToday);
+    cutoffDate.setDate(cutoffDate.getDate() + query.days);
+
+    const inventories = await prisma.branchInventory.findMany({
+      where: {
+        ...(targetBranchId ? { branchId: targetBranchId } : {}),
+        quantity: { gt: 0 },
+        batch: {
+          expiryDate: {
+            not: null,
+            lte: cutoffDate,
+          },
+        },
+      },
+      include: {
+        branch: { select: { id: true, code: true, name: true } },
+        batch: {
+          include: {
+            product: {
+              select: {
+                id: true,
+                sku: true,
+                name: true,
+                category: true,
+                unit: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: [{ batch: { expiryDate: "asc" } }, { quantity: "desc" }],
+    });
+
+    const expiryAlerts = inventories.map((inv) => {
+      const exp = inv.batch.expiryDate!;
+      const expStart = new Date(
+        exp.getFullYear(),
+        exp.getMonth(),
+        exp.getDate(),
+      );
+      const daysRemaining = Math.ceil(
+        (expStart.getTime() - startOfToday.getTime()) / (1000 * 60 * 60 * 24),
+      );
+
+      let severity: "EXPIRED" | "CRITICAL_30" | "WARNING_60" = "WARNING_60";
+      if (daysRemaining <= 0) {
+        severity = "EXPIRED";
+      } else if (daysRemaining <= 30) {
+        severity = "CRITICAL_30";
+      }
+
+      return {
+        inventoryId: inv.id,
+        branchId: inv.branchId,
+        branchCode: inv.branch.code,
+        branchName: inv.branch.name,
+        batchId: inv.batch.id,
+        batchCode: inv.batch.batchCode,
+        expiryDate: inv.batch.expiryDate,
+        daysRemaining,
+        severity,
+        quantity: inv.quantity,
+        productId: inv.batch.product.id,
+        sku: inv.batch.product.sku,
+        productName: inv.batch.product.name,
+        category: inv.batch.product.category,
+        unit: inv.batch.product.unit,
+      };
+    });
+
+    const products = await prisma.product.findMany({
+      select: {
+        id: true,
+        sku: true,
+        name: true,
+        category: true,
+        unit: true,
+        minStock: true,
+        batches: {
+          select: {
+            inventories: {
+              where: targetBranchId ? { branchId: targetBranchId } : undefined,
+              select: { quantity: true },
+            },
+          },
+        },
+      },
+      orderBy: { name: "asc" },
+    });
+
+    const lowStockAlerts = products
+      .map((p) => {
+        const totalStock = p.batches.reduce(
+          (sum, b) =>
+            sum + b.inventories.reduce((s, inv) => s + inv.quantity, 0),
+          0,
+        );
+        return {
+          productId: p.id,
+          sku: p.sku,
+          name: p.name,
+          category: p.category,
+          unit: p.unit,
+          totalStock,
+          minStock: p.minStock,
+          shortageQty: Math.max(0, p.minStock - totalStock),
+          severity:
+            totalStock <= 0
+              ? ("OUT_OF_STOCK" as const)
+              : ("LOW_STOCK" as const),
+        };
+      })
+      .filter((p) => p.totalStock <= p.minStock)
+      .sort((a, b) => a.totalStock - b.totalStock);
+
+    return {
+      branchId: targetBranchId,
+      horizonDays: query.days,
+      summary: {
+        expiredCount: expiryAlerts.filter((a) => a.severity === "EXPIRED")
+          .length,
+        within30Count: expiryAlerts.filter((a) => a.severity === "CRITICAL_30")
+          .length,
+        within60Count: expiryAlerts.filter((a) => a.severity === "WARNING_60")
+          .length,
+        lowStockCount: lowStockAlerts.length,
+        outOfStockCount: lowStockAlerts.filter(
+          (a) => a.severity === "OUT_OF_STOCK",
+        ).length,
+      },
+      expiryAlerts,
+      lowStockAlerts,
+    };
+  },
+
+  /**
+   * Danh sách toàn bộ lô hàng tại chi nhánh để lập Phiếu Kiểm kho
+   */
+  async getStocktakeBatches(query: StocktakeBatchesQuery, auth: AuthContext) {
+    const branches = await prisma.branch.findMany({
+      where:
+        auth.role === "ADMIN"
+          ? undefined
+          : auth.userBranchId
+            ? { id: auth.userBranchId }
+            : { id: "__none__" },
+      select: { id: true, code: true, name: true },
+      orderBy: { code: "asc" },
+    });
+
+    const targetBranchId =
+      auth.role === "ADMIN"
+        ? (query.branchId ?? auth.userBranchId ?? branches[0]?.id ?? null)
+        : auth.userBranchId;
+
+    if (!targetBranchId) {
+      throw new AppError(
+        "Không xác định được chi nhánh kiểm kho",
+        400,
+        "BRANCH_REQUIRED",
+      );
+    }
+
+    const batches = await prisma.productBatch.findMany({
+      include: {
+        product: {
+          select: {
+            id: true,
+            sku: true,
+            name: true,
+            category: true,
+            unit: true,
+          },
+        },
+        inventories: {
+          where: { branchId: targetBranchId },
+          select: { quantity: true },
+        },
+      },
+      orderBy: [
+        { product: { name: "asc" } },
+        { expiryDate: "asc" },
+        { batchCode: "asc" },
+      ],
+    });
+
+    return {
+      branchId: targetBranchId,
+      branches,
+      batches: batches.map((b) => ({
+        batchId: b.id,
+        batchCode: b.batchCode,
+        expiryDate: b.expiryDate,
+        systemQty: b.inventories[0]?.quantity ?? 0,
+        product: b.product,
+      })),
+    };
+  },
+
+  /**
+   * Tạo Phiếu Kiểm kho / Điều chỉnh tồn kho (ADMIN | MANAGER)
+   */
+  async createStocktake(input: CreateStocktakeInput, auth: AuthContext) {
+    const targetBranchId =
+      auth.role === "ADMIN"
+        ? (input.branchId ?? auth.userBranchId)
+        : auth.userBranchId;
+
+    if (!targetBranchId) {
+      throw new AppError(
+        "Vui lòng chọn chi nhánh thực hiện kiểm kho",
+        400,
+        "BRANCH_REQUIRED",
+      );
+    }
+
+    const uniqueBatchIds = new Set(input.items.map((i) => i.batchId));
+    if (uniqueBatchIds.size !== input.items.length) {
+      throw new AppError(
+        "Không được chọn trùng cùng một lô hàng trong một phiếu kiểm kho",
+        400,
+        "DUPLICATE_BATCH_IN_STOCKTAKE",
+      );
+    }
+
+    return prisma.$transaction(async (tx) => {
+      const branch = await tx.branch.findUnique({
+        where: { id: targetBranchId },
+        select: { id: true, code: true, name: true },
+      });
+      if (!branch) {
+        throw new AppError("Chi nhánh không tồn tại", 404, "BRANCH_NOT_FOUND");
+      }
+
+      const batches = await tx.productBatch.findMany({
+        where: { id: { in: Array.from(uniqueBatchIds) } },
+        include: {
+          product: {
+            select: { id: true, sku: true, name: true, unit: true },
+          },
+          inventories: {
+            where: { branchId: branch.id },
+            select: { id: true, quantity: true },
+          },
+        },
+      });
+
+      const batchMap = new Map(batches.map((b) => [b.id, b]));
+      if (batchMap.size !== uniqueBatchIds.size) {
+        throw new AppError(
+          "Có lô hàng không tồn tại trong hệ thống",
+          404,
+          "BATCH_NOT_FOUND",
+        );
+      }
+
+      const stocktakeItemsData: Array<{
+        productId: string;
+        batchId: string;
+        systemQty: number;
+        actualQty: number;
+        diffQty: number;
+        reason: string;
+      }> = [];
+
+      const auditItems: Array<{
+        batchId: string;
+        batchCode: string;
+        sku: string;
+        productName: string;
+        systemQty: number;
+        actualQty: number;
+        diffQty: number;
+        reason: string;
+      }> = [];
+
+      for (const item of input.items) {
+        const batch = batchMap.get(item.batchId)!;
+        const existingInv = batch.inventories[0];
+        const systemQty = existingInv?.quantity ?? 0;
+        const diffQty = item.actualQty - systemQty;
+
+        if (existingInv) {
+          const updated = await tx.branchInventory.updateMany({
+            where: {
+              id: existingInv.id,
+              quantity: systemQty,
+            },
+            data: {
+              quantity: item.actualQty,
+            },
+          });
+
+          if (updated.count === 0) {
+            throw new AppError(
+              `Tồn kho lô "${batch.batchCode}" vừa có biến động từ giao dịch khác, vui lòng tải lại và kiểm lại`,
+              409,
+              "CONCURRENCY_CONFLICT",
+            );
+          }
+        } else {
+          await tx.branchInventory.create({
+            data: {
+              branchId: branch.id,
+              batchId: batch.id,
+              quantity: item.actualQty,
+            },
+          });
+        }
+
+        stocktakeItemsData.push({
+          productId: batch.product.id,
+          batchId: batch.id,
+          systemQty,
+          actualQty: item.actualQty,
+          diffQty,
+          reason: item.reason,
+        });
+
+        auditItems.push({
+          batchId: batch.id,
+          batchCode: batch.batchCode,
+          sku: batch.product.sku,
+          productName: batch.product.name,
+          systemQty,
+          actualQty: item.actualQty,
+          diffQty,
+          reason: item.reason,
+        });
+      }
+
+      const code = generateStocktakeCode(branch.code);
+
+      const stocktake = await tx.stocktake.create({
+        data: {
+          code,
+          branchId: branch.id,
+          staffId: auth.userId,
+          note: input.note,
+          items: {
+            create: stocktakeItemsData,
+          },
+        },
+        include: {
+          branch: { select: { id: true, code: true, name: true } },
+          staff: { select: { id: true, fullName: true, role: true } },
+          items: {
+            include: {
+              product: {
+                select: { id: true, sku: true, name: true, unit: true },
+              },
+              batch: {
+                select: { id: true, batchCode: true, expiryDate: true },
+              },
+            },
+          },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: auth.userId,
+          action: "STOCKTAKE_ADJUSTMENT",
+          entity: "Stocktake",
+          details: {
+            stocktakeId: stocktake.id,
+            code: stocktake.code,
+            branchId: branch.id,
+            branchCode: branch.code,
+            note: input.note,
+            itemsCount: auditItems.length,
+            items: auditItems,
+          },
+          ipAddress: auth.ipAddress ?? null,
+        },
+      });
+
+      return stocktake;
+    });
+  },
+
+  /**
+   * Lịch sử Phiếu Kiểm kho
+   */
+  async listStocktakes(query: ListStocktakesQuery, auth: AuthContext) {
+    const targetBranchId =
+      auth.role === "ADMIN" || auth.role === "ACCOUNTANT"
+        ? (query.branchId ?? undefined)
+        : (auth.userBranchId ?? undefined);
+
+    return prisma.stocktake.findMany({
+      where: targetBranchId ? { branchId: targetBranchId } : undefined,
+      include: {
+        branch: { select: { id: true, code: true, name: true } },
+        staff: { select: { id: true, fullName: true, role: true } },
+        items: {
+          include: {
+            product: {
+              select: { id: true, sku: true, name: true, unit: true },
+            },
+            batch: {
+              select: { id: true, batchCode: true, expiryDate: true },
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      take: query.limit,
+    });
+  },
+
+  /**
    * Xả bao lớn (10kg) -> Túi chiết nhỏ (1kg) dùng Transaction FEFO + AuditLog
    */
   async breakBulk(input: BreakBulkInput, auth: AuthContext) {
-    // Bảo mật chi nhánh: STAFF/MANAGER chỉ được xả kho tại chi nhánh mình làm việc
     const targetBranchId =
       auth.role === "ADMIN"
         ? (input.branchId ?? auth.userBranchId)
@@ -144,7 +586,6 @@ export const productService = {
       );
     }
 
-    // 1. Xác định cặp sản phẩm Cha (bao lớn) - Con (túi chiết)
     const clickedProduct = await prisma.product.findUnique({
       where: { id: input.productId },
     });
@@ -157,7 +598,6 @@ export const productService = {
     let childProduct = null;
 
     if (clickedProduct.parentId) {
-      // Truyền vào ID túi chiết 1kg -> tìm bao cha 10kg
       childProduct = clickedProduct;
       const foundParent = await prisma.product.findUnique({
         where: { id: clickedProduct.parentId },
@@ -171,7 +611,6 @@ export const productService = {
       }
       parentProduct = foundParent;
     } else {
-      // Truyền vào ID bao lớn 10kg -> tìm túi chiết con 1kg
       childProduct = await prisma.product.findFirst({
         where: { parentId: clickedProduct.id },
       });
@@ -197,9 +636,7 @@ export const productService = {
       );
     }
 
-    // 2. Thực hiện Transaction trừ bao lớn (FEFO) & cộng túi nhỏ
     return prisma.$transaction(async (tx) => {
-      // Lấy tất cả tồn kho của bao lớn tại chi nhánh, sắp xếp theo hạn sử dụng gần nhất (FEFO)
       const parentInventories = await tx.branchInventory.findMany({
         where: {
           branchId: targetBranchId,
@@ -239,7 +676,6 @@ export const productService = {
 
         const deductQty = Math.min(inv.quantity, remainingToBreak);
 
-        // Chống Race Condition / Âm kho bằng điều kiện atomic quantity >= deductQty
         const updated = await tx.branchInventory.updateMany({
           where: {
             id: inv.id,
@@ -258,7 +694,6 @@ export const productService = {
           );
         }
 
-        // Tạo/Tìm lô túi chiết kế thừa đúng expiryDate của bao lớn vừa mở
         const childBatchCode = `CHIET-${inv.batch.batchCode}`;
         const childBatch = await tx.productBatch.upsert({
           where: { batchCode: childBatchCode },
@@ -302,7 +737,6 @@ export const productService = {
 
       const totalRetailAdded = input.bulkQuantity * conversionRate;
 
-      // 3. Ghi AuditLog
       await tx.auditLog.create({
         data: {
           userId: auth.userId,

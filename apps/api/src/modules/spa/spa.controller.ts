@@ -21,7 +21,10 @@ import {
   spaDepositQrSchema,
   updateSpaStatusSchema,
 } from "./spa.schema";
-
+import {
+  calculateEarnedPoints,
+  redeemCustomerPointsAtomic,
+} from "../../utils/loyalty";
 const MAX_CONCURRENT_SPA_SLOTS_PER_BRANCH = 3;
 
 function resolvePriceByWeight(
@@ -662,7 +665,8 @@ export async function checkoutSpaAppointment(req: Request, res: Response) {
     }
 
     const actorId = getAuthUserId(req);
-    const { paymentMethod, extraFee, discountAmount, note } = parsed.data;
+    const { paymentMethod, extraFee, discountAmount, pointsToUse, note } =
+      parsed.data;
 
     const existing = await prisma.spaAppointment.findUnique({
       where: { id },
@@ -681,19 +685,34 @@ export async function checkoutSpaAppointment(req: Request, res: Response) {
     }
 
     const finalExtraFee = extraFee ?? existing.extraFee;
-    const finalDiscount = discountAmount ?? existing.discountAmount;
-    const totalAmount = Math.max(
+    const manualDiscount = discountAmount ?? existing.discountAmount;
+    const totalBeforePoints = Math.max(
       0,
-      existing.servicePrice + finalExtraFee - finalDiscount,
+      existing.servicePrice + finalExtraFee - manualDiscount,
     );
     const paidDeposit = existing.depositPaid ? existing.depositAmount : 0;
-    const amountToPay = Math.max(0, totalAmount - paidDeposit);
-    const paymentStatus =
-      paymentMethod === "VIETQR" && amountToPay > 0
-        ? PaymentStatus.PENDING
-        : PaymentStatus.PAID;
+    const remainingBeforePoints = Math.max(0, totalBeforePoints - paidDeposit);
 
     const result = await prisma.$transaction(async (tx) => {
+      const { pointsUsed, discountAmount: loyaltyDiscount } =
+        await redeemCustomerPointsAtomic(tx, {
+          customerId: existing.customerId,
+          pointsToUse,
+          maxRedeemableAmountVnd: remainingBeforePoints,
+        });
+
+      const finalTotalAmount = Math.max(0, totalBeforePoints - loyaltyDiscount);
+      const amountToPay = Math.max(0, remainingBeforePoints - loyaltyDiscount);
+      const paymentStatus =
+        paymentMethod === "VIETQR" && amountToPay > 0
+          ? PaymentStatus.PENDING
+          : PaymentStatus.PAID;
+
+      const pointsEarned =
+        paymentStatus === PaymentStatus.PAID
+          ? calculateEarnedPoints(amountToPay)
+          : 0;
+
       const orderCode = `POS-${existing.code}`;
       const order = await tx.order.create({
         data: {
@@ -702,6 +721,9 @@ export async function checkoutSpaAppointment(req: Request, res: Response) {
           staffId: actorId,
           customerId: existing.customerId,
           totalAmount: amountToPay,
+          discountAmount: manualDiscount + loyaltyDiscount,
+          pointsUsed,
+          pointsEarned,
           paymentMethod: paymentMethod as PaymentMethod,
           paymentStatus,
           orderType: OrderType.SPA,
@@ -712,8 +734,8 @@ export async function checkoutSpaAppointment(req: Request, res: Response) {
         where: { id: existing.id },
         data: {
           extraFee: finalExtraFee,
-          discountAmount: finalDiscount,
-          totalAmount,
+          discountAmount: manualDiscount + loyaltyDiscount,
+          totalAmount: finalTotalAmount,
           note: note !== undefined ? note : existing.note,
           completedAt: existing.completedAt ?? new Date(),
           status:
@@ -725,7 +747,13 @@ export async function checkoutSpaAppointment(req: Request, res: Response) {
         include: {
           branch: { select: { id: true, code: true, name: true } },
           customer: {
-            select: { id: true, name: true, phone: true, gender: true },
+            select: {
+              id: true,
+              name: true,
+              phone: true,
+              gender: true,
+              points: true,
+            },
           },
           pet: {
             select: {
@@ -751,14 +779,11 @@ export async function checkoutSpaAppointment(req: Request, res: Response) {
         },
       });
 
-      if (paymentStatus === PaymentStatus.PAID) {
-        const earnedPoints = Math.floor(totalAmount / 10000);
-        if (earnedPoints > 0) {
-          await tx.customer.update({
-            where: { id: existing.customerId },
-            data: { points: { increment: earnedPoints } },
-          });
-        }
+      if (pointsEarned > 0) {
+        await tx.customer.update({
+          where: { id: existing.customerId },
+          data: { points: { increment: pointsEarned } },
+        });
       }
 
       await tx.auditLog.create({
@@ -769,20 +794,28 @@ export async function checkoutSpaAppointment(req: Request, res: Response) {
           details: {
             orderId: order.id,
             orderCode,
-            totalAmount,
+            totalAmount: finalTotalAmount,
             paidDeposit,
+            pointsUsed,
+            loyaltyDiscount,
+            pointsEarned,
             amountToPay,
             paymentMethod,
           },
         },
       });
 
-      return { order, appointment: updatedAppointment };
+      return {
+        order,
+        appointment: updatedAppointment,
+        amountToPay,
+        paymentStatus,
+      };
     });
 
     const qrUrl =
-      paymentStatus === PaymentStatus.PENDING
-        ? buildVietQrUrl(amountToPay, result.order.orderCode)
+      result.paymentStatus === PaymentStatus.PENDING
+        ? buildVietQrUrl(result.amountToPay, result.order.orderCode)
         : null;
 
     emitBranchSocket(req, existing.branch.code, "spa:updated", {
@@ -798,16 +831,23 @@ export async function checkoutSpaAppointment(req: Request, res: Response) {
     return res.json({
       success: true,
       message:
-        paymentStatus === PaymentStatus.PAID
+        result.paymentStatus === PaymentStatus.PAID
           ? "Đã thanh toán dịch vụ Spa và xuất hóa đơn POS!"
           : "Đã đẩy sang POS, vui lòng quét VietQR phần còn lại.",
       data: {
-        ...result,
-        amountToPay,
+        order: result.order,
+        appointment: result.appointment,
+        amountToPay: result.amountToPay,
         qrUrl,
       },
     });
-  } catch (error) {
+  } catch (error: unknown) {
+    if (error instanceof Error && "statusCode" in error) {
+      const err = error as Error & { statusCode: number };
+      return res
+        .status(err.statusCode)
+        .json({ success: false, message: err.message });
+    }
     console.error("checkoutSpaAppointment error:", error);
     return res
       .status(500)
@@ -834,10 +874,24 @@ export async function confirmSpaPayment(req: Request, res: Response) {
         .json({ success: false, message: "Không tìm thấy hóa đơn Spa." });
     }
 
+    if (existing.order.paymentStatus === PaymentStatus.PAID) {
+      return res.json({
+        success: true,
+        message: "Hóa đơn Spa đã được thanh toán trước đó.",
+        data: existing,
+      });
+    }
+
     const updated = await prisma.$transaction(async (tx) => {
-      await tx.order.update({
-        where: { id: existing.order!.id },
-        data: { paymentStatus: PaymentStatus.PAID },
+      const paidAmount = Number(existing.order!.totalAmount ?? 0);
+      const earnedPoints = calculateEarnedPoints(paidAmount);
+
+      const transitioned = await tx.order.updateMany({
+        where: { id: existing.order!.id, paymentStatus: PaymentStatus.PENDING },
+        data: {
+          paymentStatus: PaymentStatus.PAID,
+          pointsEarned: earnedPoints,
+        },
       });
 
       const appt = await tx.spaAppointment.update({
@@ -846,7 +900,13 @@ export async function confirmSpaPayment(req: Request, res: Response) {
         include: {
           branch: { select: { id: true, code: true, name: true } },
           customer: {
-            select: { id: true, name: true, phone: true, gender: true },
+            select: {
+              id: true,
+              name: true,
+              phone: true,
+              gender: true,
+              points: true,
+            },
           },
           pet: {
             select: {
@@ -872,8 +932,7 @@ export async function confirmSpaPayment(req: Request, res: Response) {
         },
       });
 
-      const earnedPoints = Math.floor(existing.totalAmount / 10000);
-      if (earnedPoints > 0) {
+      if (transitioned.count > 0 && earnedPoints > 0) {
         await tx.customer.update({
           where: { id: existing.customerId },
           data: { points: { increment: earnedPoints } },
@@ -885,7 +944,11 @@ export async function confirmSpaPayment(req: Request, res: Response) {
           userId: actorId,
           action: "SPA_PAYMENT_CONFIRMED",
           entity: "SpaAppointment",
-          details: { appointmentId: id, orderId: existing.order!.id },
+          details: {
+            appointmentId: id,
+            orderId: existing.order!.id,
+            earnedPoints,
+          },
         },
       });
 

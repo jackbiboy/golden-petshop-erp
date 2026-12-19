@@ -1,8 +1,11 @@
 import type { Role } from "@prisma/client";
 import { prisma } from "../../config/prisma";
-import { getIO } from "../../socket";
 import { AppError } from "../../utils/appError";
-import type { CreateOrderInput, VietqrWebhookInput } from "./pos.schema";
+import {
+  calculateEarnedPoints,
+  redeemCustomerPointsAtomic,
+} from "../../utils/loyalty";
+import type { CreateOrderInput } from "./pos.schema";
 
 interface PosAuthContext {
   userId: string;
@@ -19,10 +22,11 @@ const generateOrderCode = (branchCode: string): string => {
 };
 
 const buildVietQrUrl = (orderCode: string, amount: number): string => {
-  // Cấu hình tài khoản demo chuẩn VietQR (có thể đưa vào .env sau)
-  const bankId = "MB";
-  const accountNo = "0901234567";
-  const accountName = encodeURIComponent("GOLDEN PETSHOP");
+  const bankId = process.env.VIETQR_BANK_ID || "MB";
+  const accountNo = process.env.VIETQR_ACCOUNT_NO || "0901234567";
+  const accountName = encodeURIComponent(
+    process.env.VIETQR_ACCOUNT_NAME || "GOLDEN PETSHOP",
+  );
   const addInfo = encodeURIComponent(orderCode);
   return `https://img.vietqr.io/image/${bankId}-${accountNo}-compact2.png?amount=${Math.round(
     amount,
@@ -31,7 +35,7 @@ const buildVietQrUrl = (orderCode: string, amount: number): string => {
 
 export const posService = {
   /**
-   * Tạo đơn hàng POS: Tính giá server-side + Trừ kho FEFO chống âm + Ghi AuditLog
+   * Tạo đơn hàng POS: Tính giá server-side + Trừ kho FEFO + Đổi điểm Loyalty atomic + AuditLog
    */
   async createOrder(input: CreateOrderInput, auth: PosAuthContext) {
     const targetBranchId =
@@ -47,7 +51,6 @@ export const posService = {
       );
     }
 
-    // Gộp các dòng trùng productId trong giỏ hàng để trừ kho chính xác
     const mergedItemsMap = new Map<string, number>();
     for (const item of input.items) {
       mergedItemsMap.set(
@@ -79,7 +82,6 @@ export const posService = {
         }
       }
 
-      // Lấy thông tin sản phẩm từ DB (chỉ lấy sellPrice server-side)
       const productIds = Array.from(mergedItemsMap.keys());
       const products = await tx.product.findMany({
         where: { id: { in: productIds } },
@@ -115,7 +117,6 @@ export const posService = {
         deductedQty: number;
       }> = [];
 
-      // Trừ tồn kho từng sản phẩm theo FEFO (cận date trừ trước)
       for (const [productId, qtyNeeded] of mergedItemsMap.entries()) {
         const product = productMap.get(productId)!;
         const unitPrice = Number(product.sellPrice);
@@ -157,8 +158,6 @@ export const posService = {
           if (remaining <= 0) break;
 
           const deductQty = Math.min(inv.quantity, remaining);
-
-          // Atomic guard chống âm kho khi nhiều quầy bán đồng thời
           const updated = await tx.branchInventory.updateMany({
             where: {
               id: inv.id,
@@ -189,10 +188,28 @@ export const posService = {
         }
       }
 
-      const totalAmount = subtotal + input.shippingFee;
+      // Quy đổi điểm Loyalty (atomic chống âm điểm) — chỉ trừ trên tiền hàng (subtotal)
+      const { pointsUsed, discountAmount } = await redeemCustomerPointsAtomic(
+        tx,
+        {
+          customerId: input.customerId,
+          pointsToUse: input.pointsToUse,
+          maxRedeemableAmountVnd: subtotal,
+        },
+      );
+
+      const totalAmount =
+        Math.max(0, subtotal - discountAmount) + input.shippingFee;
       const initialPaymentStatus =
-        input.paymentMethod === "VIETQR" ? "PENDING" : "PAID";
+        input.paymentMethod === "VIETQR" && totalAmount > 0
+          ? "PENDING"
+          : "PAID";
       const orderCode = generateOrderCode(branch.code);
+
+      const pointsEarned =
+        initialPaymentStatus === "PAID" && input.customerId
+          ? calculateEarnedPoints(totalAmount)
+          : 0;
 
       const order = await tx.order.create({
         data: {
@@ -201,6 +218,9 @@ export const posService = {
           staffId: auth.userId,
           customerId: input.customerId ?? null,
           totalAmount,
+          discountAmount,
+          pointsUsed,
+          pointsEarned,
           shippingFee: input.shippingFee,
           shippingProvider: input.shippingProvider ?? null,
           paymentMethod: input.paymentMethod,
@@ -221,18 +241,13 @@ export const posService = {
         },
       });
 
-      // Nếu thanh toán tiền mặt -> cộng điểm tích lũy ngay (1 điểm / 10.000đ)
-      if (initialPaymentStatus === "PAID" && input.customerId) {
-        const earnedPoints = Math.floor(totalAmount / 10000);
-        if (earnedPoints > 0) {
-          await tx.customer.update({
-            where: { id: input.customerId },
-            data: { points: { increment: earnedPoints } },
-          });
-        }
+      if (pointsEarned > 0 && input.customerId) {
+        await tx.customer.update({
+          where: { id: input.customerId },
+          data: { points: { increment: pointsEarned } },
+        });
       }
 
-      // Ghi AuditLog truy vết lô FEFO đã trừ
       await tx.auditLog.create({
         data: {
           userId: auth.userId,
@@ -245,6 +260,10 @@ export const posService = {
             branchCode: branch.code,
             paymentMethod: order.paymentMethod,
             paymentStatus: order.paymentStatus,
+            subtotal,
+            discountAmount,
+            pointsUsed,
+            pointsEarned,
             totalAmount,
             batchDeductions,
           },
@@ -258,158 +277,19 @@ export const posService = {
     return {
       ...result,
       totalAmount: Number(result.totalAmount),
+      discountAmount: Number(result.discountAmount),
       shippingFee: Number(result.shippingFee),
       items: result.items.map((item) => ({
         ...item,
         unitPrice: Number(item.unitPrice),
       })),
       vietQrUrl:
-        result.paymentMethod === "VIETQR"
+        result.paymentMethod === "VIETQR" && result.paymentStatus === "PENDING"
           ? buildVietQrUrl(result.orderCode, Number(result.totalAmount))
           : null,
     };
   },
 
-  /**
-   * Giả lập Webhook VietQR: Cập nhật PAID (Idempotent) & Bắn Socket về đúng chi nhánh
-   */
-  async handleVietqrWebhook(input: VietqrWebhookInput, ipAddress?: string) {
-    const webhookResult = await prisma.$transaction(async (tx) => {
-      const order = await tx.order.findUnique({
-        where: { orderCode: input.orderCode },
-        include: {
-          branch: { select: { id: true, code: true, name: true } },
-        },
-      });
-
-      if (!order) {
-        throw new AppError(
-          `Không tìm thấy đơn hàng ${input.orderCode}`,
-          404,
-          "ORDER_NOT_FOUND",
-        );
-      }
-
-      if (order.paymentMethod !== "VIETQR") {
-        throw new AppError(
-          `Đơn hàng ${order.orderCode} không dùng phương thức VIETQR`,
-          400,
-          "INVALID_PAYMENT_METHOD",
-        );
-      }
-
-      if (order.paymentStatus === "CANCELLED") {
-        throw new AppError(
-          `Đơn hàng ${order.orderCode} đã bị hủy`,
-          400,
-          "ORDER_CANCELLED",
-        );
-      }
-
-      // Idempotency: Nếu đã PAID rồi thì trả về luôn, không cộng điểm lần 2
-      if (order.paymentStatus === "PAID") {
-        return {
-          alreadyPaid: true,
-          order,
-        };
-      }
-
-      const orderTotal = Number(order.totalAmount);
-      if (input.amount !== undefined && input.amount < orderTotal) {
-        throw new AppError(
-          `Số tiền chuyển khoản (${input.amount}) nhỏ hơn giá trị đơn hàng (${orderTotal})`,
-          400,
-          "INSUFFICIENT_PAYMENT_AMOUNT",
-        );
-      }
-
-      // Atomic status transition: PENDING -> PAID
-      const updated = await tx.order.updateMany({
-        where: {
-          id: order.id,
-          paymentStatus: "PENDING",
-        },
-        data: {
-          paymentStatus: "PAID",
-        },
-      });
-
-      if (updated.count === 0) {
-        return {
-          alreadyPaid: true,
-          order,
-        };
-      }
-
-      // Cộng điểm khách hàng nếu có
-      if (order.customerId) {
-        const earnedPoints = Math.floor(orderTotal / 10000);
-        if (earnedPoints > 0) {
-          await tx.customer.update({
-            where: { id: order.customerId },
-            data: { points: { increment: earnedPoints } },
-          });
-        }
-      }
-
-      const transactionId = input.transactionId ?? `VQR-${Date.now()}`;
-
-      await tx.auditLog.create({
-        data: {
-          userId: order.staffId,
-          action: "VIETQR_PAYMENT_CONFIRMED",
-          entity: "Order",
-          details: {
-            orderId: order.id,
-            orderCode: order.orderCode,
-            branchCode: order.branch.code,
-            amount: input.amount ?? orderTotal,
-            transactionId,
-          },
-          ipAddress: ipAddress ?? null,
-        },
-      });
-
-      return {
-        alreadyPaid: false,
-        transactionId,
-        order: { ...order, paymentStatus: "PAID" as const },
-      };
-    });
-
-    // Chỉ bắn Socket.io SAU KHI Transaction DB đã commit thành công
-    if (!webhookResult.alreadyPaid) {
-      const payload = {
-        orderId: webhookResult.order.id,
-        orderCode: webhookResult.order.orderCode,
-        branchCode: webhookResult.order.branch.code,
-        totalAmount: Number(webhookResult.order.totalAmount),
-        paymentStatus: "PAID",
-        transactionId: webhookResult.transactionId,
-        paidAt: new Date().toISOString(),
-      };
-
-      getIO()
-        .to(`branch:${webhookResult.order.branch.code}`)
-        .emit("pos:payment_success", payload);
-      console.log(
-        `💸 [Socket] Emitted pos:payment_success -> branch:${webhookResult.order.branch.code}`,
-        payload.orderCode,
-      );
-    }
-
-    return {
-      orderCode: webhookResult.order.orderCode,
-      paymentStatus: webhookResult.order.paymentStatus,
-      alreadyPaid: webhookResult.alreadyPaid,
-      totalAmount: Number(webhookResult.order.totalAmount),
-      branchCode: webhookResult.order.branch.code,
-    };
-  },
-
-  /**
-   * Lấy danh sách đơn hàng gần đây (theo chi nhánh)
-   */
   async listOrders(auth: PosAuthContext, branchId?: string) {
     const targetBranchId =
       auth.role === "ADMIN" || auth.role === "ACCOUNTANT"
@@ -434,6 +314,7 @@ export const posService = {
     return orders.map((o) => ({
       ...o,
       totalAmount: Number(o.totalAmount),
+      discountAmount: Number(o.discountAmount),
       shippingFee: Number(o.shippingFee),
       items: o.items.map((i) => ({ ...i, unitPrice: Number(i.unitPrice) })),
     }));

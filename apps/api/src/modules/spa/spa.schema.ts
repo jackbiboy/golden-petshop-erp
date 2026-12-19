@@ -37,6 +37,7 @@ export const checkoutSpaSchema = z.object({
   paymentMethod: z.enum(["CASH", "VIETQR", "BANK_TRANSFER", "MPOS"]),
   extraFee: z.coerce.number().min(0).optional(),
   discountAmount: z.coerce.number().min(0).optional(),
+  pointsToUse: z.coerce.number().int().min(0).default(0),
   note: z.string().max(500).optional().nullable(),
 });
 

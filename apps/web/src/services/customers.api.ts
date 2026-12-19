@@ -1,11 +1,10 @@
-// apps/web/src/services/customers.api.ts
 import { api, unwrap } from "../lib/api";
 
 export interface PetProfile {
   id: string;
   customerId: string;
   name: string;
-  species: string; // DOG | CAT | OTHER
+  species: string;
   breed: string | null;
   weight: number | null;
   birthDate: string | null;
@@ -67,6 +66,55 @@ export interface DepositQrResponse {
   amount: number;
   description: string;
   vietQrUrl: string;
+}
+
+export interface SpaOverdueReminder {
+  petId: string;
+  petName: string;
+  species: string;
+  breed: string | null;
+  weight: number | null;
+  customer: {
+    id: string;
+    name: string;
+    phone: string;
+    gender: "ANH" | "CHI";
+    points: number;
+    tags: string[];
+  };
+  branch: { id: string; code: string; name: string };
+  lastServiceName: string;
+  lastVisitAt: string;
+  daysSinceLastVisit: number;
+}
+
+export interface SpaUpcomingReminder {
+  id: string;
+  code: string;
+  scheduledAt: string;
+  branch: { id: string; code: string; name: string };
+  customer: {
+    id: string;
+    name: string;
+    phone: string;
+    gender: "ANH" | "CHI";
+    points: number;
+  };
+  pet: {
+    id: string;
+    name: string;
+    species: string;
+    breed: string | null;
+    weight: number | null;
+  };
+  service: { id: string; code: string; name: string };
+}
+
+export interface SpaRemindersResponse {
+  daysSince: number;
+  upcomingDays: number;
+  overduePets: SpaOverdueReminder[];
+  upcomingAppointments: SpaUpcomingReminder[];
 }
 
 export const customersCrmApi = {
@@ -154,5 +202,14 @@ export const customersCrmApi = {
   ) => {
     const res = await api.post(`/customers/${customerId}/deposit-qr`, payload);
     return unwrap<DepositQrResponse>(res.data);
+  },
+
+  getSpaReminders: async (params?: {
+    branchId?: string;
+    daysSince?: number;
+    upcomingDays?: number;
+  }) => {
+    const res = await api.get("/customers/spa-reminders", { params });
+    return unwrap<SpaRemindersResponse>(res.data);
   },
 };

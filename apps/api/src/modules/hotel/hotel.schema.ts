@@ -41,5 +41,6 @@ export const checkoutHotelSchema = z.object({
   paymentMethod: z.enum(["CASH", "VIETQR", "BANK_TRANSFER", "MPOS"]),
   extraFee: z.coerce.number().min(0).optional(),
   actualCheckOutDate: z.string().optional(),
+  pointsToUse: z.coerce.number().int().min(0).default(0),
   note: z.string().max(500).optional().nullable(),
 });

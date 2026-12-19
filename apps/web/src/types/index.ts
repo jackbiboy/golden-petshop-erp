@@ -33,6 +33,7 @@ export interface Product {
   costPrice?: number;
   parentId?: string | null;
   conversionRate: number;
+  minStock?: number;
   totalStock: number;
   batches: ProductBatch[];
 }
@@ -62,6 +63,9 @@ export interface Order {
   id: string;
   orderCode: string;
   totalAmount: number;
+  discountAmount?: number;
+  pointsUsed?: number;
+  pointsEarned?: number;
   shippingFee: number;
   shippingProvider?: string | null;
   paymentMethod: PaymentMethod;
@@ -104,4 +108,106 @@ export interface AttendanceLog {
     code: string;
     name: string;
   };
+}
+
+export type ExpirySeverity = "EXPIRED" | "CRITICAL_30" | "WARNING_60";
+
+export interface ExpiryAlertItem {
+  inventoryId: string;
+  branchId: string;
+  branchCode: string;
+  branchName: string;
+  batchId: string;
+  batchCode: string;
+  expiryDate: string;
+  daysRemaining: number;
+  severity: ExpirySeverity;
+  quantity: number;
+  productId: string;
+  sku: string;
+  productName: string;
+  category: string;
+  unit: string;
+}
+
+export interface LowStockAlertItem {
+  productId: string;
+  sku: string;
+  name: string;
+  category: string;
+  unit: string;
+  totalStock: number;
+  minStock: number;
+  shortageQty: number;
+  severity: "OUT_OF_STOCK" | "LOW_STOCK";
+}
+
+export interface InventoryAlertsResponse {
+  branchId: string | null;
+  horizonDays: number;
+  summary: {
+    expiredCount: number;
+    within30Count: number;
+    within60Count: number;
+    lowStockCount: number;
+    outOfStockCount: number;
+  };
+  expiryAlerts: ExpiryAlertItem[];
+  lowStockAlerts: LowStockAlertItem[];
+}
+
+export interface StocktakeCandidateBatch {
+  batchId: string;
+  batchCode: string;
+  expiryDate: string | null;
+  systemQty: number;
+  product: {
+    id: string;
+    sku: string;
+    name: string;
+    category: string;
+    unit: string;
+  };
+}
+
+export interface StocktakeBatchesResponse {
+  branchId: string;
+  branches: Branch[];
+  batches: StocktakeCandidateBatch[];
+}
+
+export interface StocktakeItemRecord {
+  id: string;
+  productId: string;
+  batchId: string;
+  systemQty: number;
+  actualQty: number;
+  diffQty: number;
+  reason: string;
+  product: {
+    id: string;
+    sku: string;
+    name: string;
+    unit: string;
+  };
+  batch: {
+    id: string;
+    batchCode: string;
+    expiryDate: string | null;
+  };
+}
+
+export interface StocktakeRecord {
+  id: string;
+  code: string;
+  branchId: string;
+  note: string;
+  createdAt: string;
+  branch: Branch;
+  staff: {
+    id: string;
+    fullName: string;
+    role: Role;
+  };
+  items: StocktakeItemRecord[];
 }

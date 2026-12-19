@@ -24,6 +24,10 @@ import {
   createHotelRoomSchema,
   hotelDepositQrSchema,
 } from "./hotel.schema";
+import {
+  calculateEarnedPoints,
+  redeemCustomerPointsAtomic,
+} from "../../utils/loyalty";
 
 /**
  * GET /api/hotel/rooms?branchId=
@@ -117,12 +121,10 @@ export async function getHotelRoomsOverview(req: Request, res: Response) {
     return res.json({ success: true, data: { rooms: mapped, branches } });
   } catch (error) {
     console.error("getHotelRoomsOverview error:", error);
-    return res
-      .status(500)
-      .json({
-        success: false,
-        message: "Không thể tải sơ đồ phòng Pet Hotel.",
-      });
+    return res.status(500).json({
+      success: false,
+      message: "Không thể tải sơ đồ phòng Pet Hotel.",
+    });
   }
 }
 
@@ -139,12 +141,10 @@ export async function checkHotelAvailability(req: Request, res: Response) {
     const species = getQueryString(req.query.species);
 
     if (!branchId || !checkInStr || !checkOutStr) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Thiếu branchId, checkInDate hoặc expectedCheckOutDate.",
-        });
+      return res.status(400).json({
+        success: false,
+        message: "Thiếu branchId, checkInDate hoặc expectedCheckOutDate.",
+      });
     }
 
     const checkInDate = new Date(checkInStr);
@@ -154,12 +154,10 @@ export async function checkHotelAvailability(req: Request, res: Response) {
       Number.isNaN(expectedCheckOutDate.getTime()) ||
       expectedCheckOutDate <= checkInDate
     ) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Ngày trả phòng phải sau ngày nhận phòng.",
-        });
+      return res.status(400).json({
+        success: false,
+        message: "Ngày trả phòng phải sau ngày nhận phòng.",
+      });
     }
 
     const nights = calculateHotelNights(checkInDate, expectedCheckOutDate);
@@ -250,12 +248,10 @@ export async function createHotelRoom(req: Request, res: Response) {
       .json({ success: true, message: "Đã tạo phòng mới.", data: room });
   } catch (error) {
     console.error("createHotelRoom error:", error);
-    return res
-      .status(500)
-      .json({
-        success: false,
-        message: "Không thể tạo phòng (có thể trùng mã phòng).",
-      });
+    return res.status(500).json({
+      success: false,
+      message: "Không thể tạo phòng (có thể trùng mã phòng).",
+    });
   }
 }
 
@@ -349,12 +345,10 @@ export async function createHotelBooking(req: Request, res: Response) {
       Number.isNaN(expectedCheckOutDate.getTime()) ||
       expectedCheckOutDate <= checkInDate
     ) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Ngày trả dự kiến phải sau ngày nhận phòng.",
-        });
+      return res.status(400).json({
+        success: false,
+        message: "Ngày trả dự kiến phải sau ngày nhận phòng.",
+      });
     }
 
     const [room, pet] = await Promise.all([
@@ -368,20 +362,16 @@ export async function createHotelBooking(req: Request, res: Response) {
     ]);
 
     if (!room || !room.isActive) {
-      return res
-        .status(404)
-        .json({
-          success: false,
-          message: "Phòng không tồn tại hoặc đang bảo trì.",
-        });
+      return res.status(404).json({
+        success: false,
+        message: "Phòng không tồn tại hoặc đang bảo trì.",
+      });
     }
     if (!pet) {
-      return res
-        .status(404)
-        .json({
-          success: false,
-          message: "Không tìm thấy thú cưng thuộc khách hàng này.",
-        });
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy thú cưng thuộc khách hàng này.",
+      });
     }
     if (pet.weight && pet.weight > room.maxWeight) {
       return res.status(400).json({
@@ -513,12 +503,10 @@ export async function checkInHotelBooking(req: Request, res: Response) {
         .status(404)
         .json({ success: false, message: "Không tìm thấy đơn đặt phòng." });
     if (existing.status !== HotelBookingStatus.RESERVED) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Chỉ đơn đang ĐẶT TRƯỚC mới có thể Check-in.",
-        });
+      return res.status(400).json({
+        success: false,
+        message: "Chỉ đơn đang ĐẶT TRƯỚC mới có thể Check-in.",
+      });
     }
 
     const occupied = await prisma.hotelBooking.findFirst({
@@ -733,7 +721,8 @@ export async function checkOutHotelBooking(req: Request, res: Response) {
     }
 
     const actorId = getAuthUserId(req);
-    const { paymentMethod, extraFee, actualCheckOutDate, note } = parsed.data;
+    const { paymentMethod, extraFee, actualCheckOutDate, pointsToUse, note } =
+      parsed.data;
 
     const existing = await prisma.hotelBooking.findUnique({
       where: { id },
@@ -747,12 +736,10 @@ export async function checkOutHotelBooking(req: Request, res: Response) {
       existing.status === HotelBookingStatus.CHECKED_OUT ||
       existing.orderId
     ) {
-      return res
-        .status(400)
-        .json({
-          success: false,
-          message: "Đơn này đã được Check-out và tạo hóa đơn.",
-        });
+      return res.status(400).json({
+        success: false,
+        message: "Đơn này đã được Check-out và tạo hóa đơn.",
+      });
     }
 
     const outDate = actualCheckOutDate
@@ -760,16 +747,31 @@ export async function checkOutHotelBooking(req: Request, res: Response) {
       : new Date();
     const actualNights = calculateHotelNights(existing.checkInDate, outDate);
     const finalExtraFee = extraFee ?? existing.extraFee;
-    const totalAmount =
+    const totalBeforePoints =
       actualNights * existing.pricePerNightSnapshot + finalExtraFee;
     const paidDeposit = existing.depositPaid ? existing.depositAmount : 0;
-    const amountToPay = Math.max(0, totalAmount - paidDeposit);
-    const paymentStatus =
-      paymentMethod === "VIETQR" && amountToPay > 0
-        ? PaymentStatus.PENDING
-        : PaymentStatus.PAID;
+    const remainingBeforePoints = Math.max(0, totalBeforePoints - paidDeposit);
 
     const result = await prisma.$transaction(async (tx) => {
+      const { pointsUsed, discountAmount: loyaltyDiscount } =
+        await redeemCustomerPointsAtomic(tx, {
+          customerId: existing.customerId,
+          pointsToUse,
+          maxRedeemableAmountVnd: remainingBeforePoints,
+        });
+
+      const finalTotalAmount = Math.max(0, totalBeforePoints - loyaltyDiscount);
+      const amountToPay = Math.max(0, remainingBeforePoints - loyaltyDiscount);
+      const paymentStatus =
+        paymentMethod === "VIETQR" && amountToPay > 0
+          ? PaymentStatus.PENDING
+          : PaymentStatus.PAID;
+
+      const pointsEarned =
+        paymentStatus === PaymentStatus.PAID
+          ? calculateEarnedPoints(amountToPay)
+          : 0;
+
       const orderCode = `POS-${existing.code}`;
       const order = await tx.order.create({
         data: {
@@ -778,6 +780,9 @@ export async function checkOutHotelBooking(req: Request, res: Response) {
           staffId: actorId,
           customerId: existing.customerId,
           totalAmount: amountToPay,
+          discountAmount: loyaltyDiscount,
+          pointsUsed,
+          pointsEarned,
           paymentMethod: paymentMethod as PaymentMethod,
           paymentStatus,
           orderType: OrderType.HOTEL,
@@ -789,21 +794,18 @@ export async function checkOutHotelBooking(req: Request, res: Response) {
         data: {
           actualCheckOutDate: outDate,
           extraFee: finalExtraFee,
-          totalAmount,
+          totalAmount: finalTotalAmount,
           note: note !== undefined ? note : existing.note,
           status: HotelBookingStatus.CHECKED_OUT,
           orderId: order.id,
         },
       });
 
-      if (paymentStatus === PaymentStatus.PAID) {
-        const earnedPoints = Math.floor(totalAmount / 10000);
-        if (earnedPoints > 0) {
-          await tx.customer.update({
-            where: { id: existing.customerId },
-            data: { points: { increment: earnedPoints } },
-          });
-        }
+      if (pointsEarned > 0) {
+        await tx.customer.update({
+          where: { id: existing.customerId },
+          data: { points: { increment: pointsEarned } },
+        });
       }
 
       await tx.auditLog.create({
@@ -815,20 +817,23 @@ export async function checkOutHotelBooking(req: Request, res: Response) {
             bookingId: existing.id,
             orderId: order.id,
             actualNights,
-            totalAmount,
+            totalAmount: finalTotalAmount,
             paidDeposit,
+            pointsUsed,
+            loyaltyDiscount,
+            pointsEarned,
             amountToPay,
             paymentMethod,
           },
         },
       });
 
-      return { booking, order };
+      return { booking, order, amountToPay, paymentStatus };
     });
 
     const qrUrl =
-      paymentStatus === PaymentStatus.PENDING
-        ? buildVietQrUrl(amountToPay, result.order.orderCode)
+      result.paymentStatus === PaymentStatus.PENDING
+        ? buildVietQrUrl(result.amountToPay, result.order.orderCode)
         : null;
 
     emitBranchSocket(req, existing.branch.code, "hotel:updated", {
@@ -844,18 +849,25 @@ export async function checkOutHotelBooking(req: Request, res: Response) {
     return res.json({
       success: true,
       message:
-        paymentStatus === PaymentStatus.PAID
+        result.paymentStatus === PaymentStatus.PAID
           ? `Check-out thành công (${actualNights} đêm) và đã thu tiền!`
           : `Đã Check-out (${actualNights} đêm). Quét VietQR phần còn lại để hoàn tất.`,
       data: {
-        ...result,
+        booking: result.booking,
+        order: result.order,
         actualNights,
         paidDeposit,
-        amountToPay,
+        amountToPay: result.amountToPay,
         qrUrl,
       },
     });
-  } catch (error) {
+  } catch (error: unknown) {
+    if (error instanceof Error && "statusCode" in error) {
+      const err = error as Error & { statusCode: number };
+      return res
+        .status(err.statusCode)
+        .json({ success: false, message: err.message });
+    }
     console.error("checkOutHotelBooking error:", error);
     return res
       .status(500)
@@ -881,14 +893,26 @@ export async function confirmHotelPayment(req: Request, res: Response) {
         .json({ success: false, message: "Không tìm thấy hóa đơn lưu trú." });
     }
 
+    if (existing.order.paymentStatus === PaymentStatus.PAID) {
+      return res.json({
+        success: true,
+        message: "Hóa đơn Pet Hotel đã được thanh toán trước đó.",
+      });
+    }
+
     await prisma.$transaction(async (tx) => {
-      await tx.order.update({
-        where: { id: existing.order!.id },
-        data: { paymentStatus: PaymentStatus.PAID },
+      const paidAmount = Number(existing.order!.totalAmount ?? 0);
+      const earnedPoints = calculateEarnedPoints(paidAmount);
+
+      const transitioned = await tx.order.updateMany({
+        where: { id: existing.order!.id, paymentStatus: PaymentStatus.PENDING },
+        data: {
+          paymentStatus: PaymentStatus.PAID,
+          pointsEarned: earnedPoints,
+        },
       });
 
-      const earnedPoints = Math.floor(existing.totalAmount / 10000);
-      if (earnedPoints > 0) {
+      if (transitioned.count > 0 && earnedPoints > 0) {
         await tx.customer.update({
           where: { id: existing.customerId },
           data: { points: { increment: earnedPoints } },
@@ -900,7 +924,11 @@ export async function confirmHotelPayment(req: Request, res: Response) {
           userId: actorId,
           action: "HOTEL_PAYMENT_CONFIRMED",
           entity: "HotelBooking",
-          details: { bookingId: id, orderId: existing.order!.id },
+          details: {
+            bookingId: id,
+            orderId: existing.order!.id,
+            earnedPoints,
+          },
         },
       });
     });

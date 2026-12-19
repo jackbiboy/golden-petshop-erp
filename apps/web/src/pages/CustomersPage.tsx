@@ -1,5 +1,5 @@
-// apps/web/src/pages/CustomersPage.tsx
 import React, { useEffect, useState } from "react";
+import { useNavigate } from "react-router";
 import {
   Search,
   UserPlus,
@@ -18,19 +18,22 @@ import {
   Cat,
   Pencil,
   StickyNote,
+  BellRing,
+  CalendarClock,
+  Sparkles,
 } from "lucide-react";
 import {
   customersCrmApi,
   type CustomerDetail,
   type CustomerListItem,
   type DepositQrResponse,
+  type SpaRemindersResponse,
 } from "../services/customers.api";
 import { exportToCsv, formatVnd } from "../services/reports.api";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../components/ui/Toast";
 import { api } from "../lib/api";
 
-// Bộ nhãn CRM gợi ý học trực tiếp từ GoldenPet thực tế
 const PRESET_TAGS = [
   "Khách sỉ",
   "Hỏi Spa",
@@ -47,9 +50,15 @@ type PetWithServiceMeta = CustomerDetail["pets"][number] & {
 };
 
 export const CustomersPage: React.FC = () => {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const toast = useToast();
   const canDeletePet = user?.role === "ADMIN" || user?.role === "MANAGER";
+
+  const [viewMode, setViewMode] = useState<"CRM" | "SPA_REMINDERS">("CRM");
+  const [daysSince, setDaysSince] = useState(30);
+  const [reminders, setReminders] = useState<SpaRemindersResponse | null>(null);
+  const [loadingReminders, setLoadingReminders] = useState(false);
 
   const [search, setSearch] = useState("");
   const [filterTag, setFilterTag] = useState("");
@@ -60,11 +69,9 @@ export const CustomersPage: React.FC = () => {
   const [detail, setDetail] = useState<CustomerDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
-  // State sửa ghi chú & tag tùy chỉnh
   const [noteDraft, setNoteDraft] = useState("");
   const [customTag, setCustomTag] = useState("");
 
-  // Modal thêm khách mới
   const [showAddCustomer, setShowAddCustomer] = useState(false);
   const [newCustomer, setNewCustomer] = useState({
     phone: "",
@@ -72,7 +79,6 @@ export const CustomersPage: React.FC = () => {
     gender: "CHI" as "ANH" | "CHI",
   });
 
-  // Modal thêm bé thú cưng
   const [showAddPet, setShowAddPet] = useState(false);
   const [newPet, setNewPet] = useState({
     name: "",
@@ -82,7 +88,6 @@ export const CustomersPage: React.FC = () => {
     note: "",
   });
 
-  // Modal sửa bé thú cưng
   const [editingPet, setEditingPet] = useState<PetWithServiceMeta | null>(null);
   const [editPetForm, setEditPetForm] = useState({
     name: "",
@@ -92,6 +97,31 @@ export const CustomersPage: React.FC = () => {
     note: "",
   });
   const [savingPet, setSavingPet] = useState(false);
+
+  const [showQrModal, setShowQrModal] = useState(false);
+  const [qrAmount, setQrAmount] = useState("200000");
+  const [qrNote, setQrNote] = useState("Coc Spa / Hotel");
+  const [qrResult, setQrResult] = useState<DepositQrResponse | null>(null);
+
+  const fetchReminders = async (days = daysSince) => {
+    setLoadingReminders(true);
+    try {
+      const res = await customersCrmApi.getSpaReminders({
+        daysSince: days,
+        upcomingDays: 7,
+      });
+      setReminders(res);
+    } catch {
+      toast.error("Không tải được danh sách nhắc lịch Spa");
+    } finally {
+      setLoadingReminders(false);
+    }
+  };
+
+  useEffect(() => {
+    void fetchReminders(daysSince);
+  }, [daysSince]);
+
   const openEditPet = (pet: PetWithServiceMeta) => {
     setEditingPet(pet);
     setEditPetForm({
@@ -129,11 +159,6 @@ export const CustomersPage: React.FC = () => {
       setSavingPet(false);
     }
   };
-  // Modal tạo QR Cọc nhanh
-  const [showQrModal, setShowQrModal] = useState(false);
-  const [qrAmount, setQrAmount] = useState("200000");
-  const [qrNote, setQrNote] = useState("Coc Spa / Hotel");
-  const [qrResult, setQrResult] = useState<DepositQrResponse | null>(null);
 
   const fetchList = async () => {
     setLoadingList(true);
@@ -304,446 +329,646 @@ export const CustomersPage: React.FC = () => {
     exportToCsv("GoldenPetshop_KhachHang_CRM.csv", headers, rows);
   };
 
+  const reminderBadgeCount =
+    (reminders?.overduePets.length ?? 0) +
+    (reminders?.upcomingAppointments.length ?? 0);
+
   return (
-    <div className="flex flex-col lg:flex-row gap-4 h-full min-h-0 text-[#2C241B]">
-      {/* CỘT TRÁI: Danh sách khách hàng & Bộ lọc Tag */}
-      <div className="w-full lg:w-[380px] xl:w-[420px] shrink-0 bg-[#FFFDF9] rounded-2xl border border-[#EADBC8] flex flex-col overflow-hidden">
-        <div className="p-4 border-b border-[#EADBC8] space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-bold text-base">
-              Khách hàng ({customers.length})
-            </h2>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleExportCustomers}
-                title="Xuất CSV"
-                className="p-2 rounded-xl border border-[#EADBC8] hover:bg-[#FBF7EE] text-[#7A6A58] cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowAddCustomer(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#D98218] hover:bg-[#C07112] text-white text-xs font-semibold cursor-pointer"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                Thêm khách
-              </button>
-            </div>
-          </div>
-
-          {/* Search bar */}
-          <div className="relative">
-            <Search className="w-4 h-4 text-[#9C8B7A] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm tên khách hoặc SĐT..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#FBF7EE] border border-[#EADBC8] text-sm focus:outline-none focus:border-[#D98218]"
-            />
-          </div>
-
-          {/* Lọc nhanh theo Tag */}
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => setFilterTag("")}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition ${
-                filterTag === ""
-                  ? "bg-[#14532D] text-white"
-                  : "bg-[#FBF7EE] text-[#7A6A58] border border-[#EADBC8]"
-              }`}
-            >
-              Tất cả
-            </button>
-            {PRESET_TAGS.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setFilterTag(filterTag === t ? "" : t)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition ${
-                  filterTag === t
-                    ? "bg-[#14532D] text-white"
-                    : "bg-[#FBF7EE] text-[#7A6A58] border border-[#EADBC8] hover:border-[#D98218]"
+    <div className="flex flex-col gap-3 h-full min-h-0 text-[#2C241B]">
+      {/* Thanh chuyển Tab CRM 360 & Nhắc lịch Spa */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FFFDF9] p-2 rounded-2xl border border-[#EADBC8] shrink-0">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setViewMode("CRM")}
+            className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${
+              viewMode === "CRM"
+                ? "bg-[#D98218] text-white"
+                : "bg-[#FBF7EE] text-[#7A6A58] hover:text-[#2C241B]"
+            }`}
+          >
+            Hồ sơ Khách hàng (CRM 360°)
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode("SPA_REMINDERS")}
+            className={`px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition ${
+              viewMode === "SPA_REMINDERS"
+                ? "bg-[#D98218] text-white"
+                : "bg-[#FBF7EE] text-[#7A6A58] hover:text-[#2C241B]"
+            }`}
+          >
+            <BellRing className="w-3.5 h-3.5" />
+            Nhắc lịch Spa
+            {reminderBadgeCount > 0 && (
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                  viewMode === "SPA_REMINDERS"
+                    ? "bg-white/25 text-white"
+                    : "bg-amber-100 text-[#B86B11]"
                 }`}
               >
-                {t}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* List items */}
-        <div className="flex-1 overflow-y-auto divide-y divide-[#F3EAD8]">
-          {loadingList && (
-            <p className="p-6 text-center text-sm text-[#7A6A58]">
-              Đang tải...
-            </p>
-          )}
-          {!loadingList && customers.length === 0 && (
-            <p className="p-6 text-center text-sm text-[#7A6A58]">
-              Không tìm thấy khách hàng phù hợp.
-            </p>
-          )}
-          {customers.map((c) => {
-            const active = c.id === selectedId;
-            return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setSelectedId(c.id)}
-                className={`w-full text-left p-3.5 transition cursor-pointer ${
-                  active
-                    ? "bg-[#FFF3DF] border-l-4 border-l-[#D98218]"
-                    : "hover:bg-[#FBF7EE]"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-bold text-sm">
-                      <span className="text-xs font-medium text-[#7A6A58] mr-1">
-                        {c.gender === "ANH" ? "Anh" : "Chị"}
-                      </span>
-                      {c.name}
-                    </div>
-                    <div className="text-xs font-mono text-[#7A6A58] mt-0.5">
-                      {c.phone}
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-xs font-bold text-[#D98218]">
-                      {formatVnd(c.totalSpent)}
-                    </div>
-                    <div className="text-[11px] text-[#7A6A58]">
-                      {c.points}đ • {c.petsCount} bé
-                    </div>
-                  </div>
-                </div>
-                {c.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-2">
-                    {c.tags.map((tg) => (
-                      <span
-                        key={tg}
-                        className="px-2 py-0.5 rounded-md bg-emerald-50 text-[#14532D] border border-emerald-200 text-[10px] font-semibold"
-                      >
-                        {tg}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </button>
-            );
-          })}
+                {reminderBadgeCount}
+              </span>
+            )}
+          </button>
         </div>
       </div>
 
-      {/* CỘT PHẢI: Customer 360° & Hồ sơ Thú cưng */}
-      <div className="flex-1 bg-[#FFFDF9] rounded-2xl border border-[#EADBC8] overflow-y-auto p-5 space-y-6">
-        {!detail ? (
-          <div className="h-full flex flex-col items-center justify-center text-[#7A6A58]">
-            <PawPrint className="w-10 h-10 mb-2 text-[#D98218]/60" />
-            <p className="text-sm">
-              {loadingDetail
-                ? "Đang tải hồ sơ..."
-                : "Chọn một khách hàng để xem chi tiết"}
-            </p>
-          </div>
-        ) : (
-          <>
-            {/* Header 360 */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-[#EADBC8]">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#FFF3DF] text-[#D98218] text-xs font-bold">
-                    {detail.gender === "ANH" ? "Anh" : "Chị"}
-                  </span>
-                  <h2 className="text-xl font-bold">{detail.name}</h2>
-                </div>
-                <div className="flex flex-wrap items-center gap-4 mt-1.5 text-sm text-[#7A6A58]">
-                  <span className="inline-flex items-center gap-1 font-mono">
-                    <Phone className="w-3.5 h-3.5 text-[#D98218]" />{" "}
-                    {detail.phone}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Award className="w-3.5 h-3.5 text-emerald-600" />{" "}
-                    <strong className="text-[#2C241B]">{detail.points}</strong>{" "}
-                    điểm tích lũy
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <ShoppingBag className="w-3.5 h-3.5 text-[#D98218]" /> Chi
-                    tiêu:{" "}
-                    <strong className="text-[#D98218]">
-                      {formatVnd(detail.totalSpent)}
-                    </strong>
-                  </span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setQrResult(null);
-                  setShowQrModal(true);
-                }}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#14532D] hover:bg-[#0F3F22] text-white text-sm font-semibold cursor-pointer shrink-0"
-              >
-                <QrCode className="w-4 h-4" />
-                Tạo QR Cọc
-              </button>
-            </div>
-
-            {/* Nhãn hành vi (Tags) + Ghi chú CSKH */}
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              <div className="p-4 rounded-xl bg-[#FBF7EE] border border-[#EADBC8] space-y-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#7A6A58]">
-                  <Tag className="w-3.5 h-3.5 text-[#D98218]" /> Nhãn phân loại
-                  (1 chạm)
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {PRESET_TAGS.map((tag) => {
-                    const active = detail.tags.includes(tag);
-                    return (
-                      <button
-                        key={tag}
-                        type="button"
-                        onClick={() => handleToggleTag(tag)}
-                        className={`px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer transition ${
-                          active
-                            ? "bg-[#14532D] text-white"
-                            : "bg-[#FFFDF9] text-[#7A6A58] border border-[#EADBC8] hover:border-[#D98218]"
-                        }`}
-                      >
-                        {active ? "✓ " : "+ "}
-                        {tag}
-                      </button>
-                    );
-                  })}
-                  {detail.tags
-                    .filter((t) => !PRESET_TAGS.includes(t))
-                    .map((custom) => (
-                      <button
-                        key={custom}
-                        type="button"
-                        onClick={() => handleToggleTag(custom)}
-                        className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[#D98218] text-white cursor-pointer"
-                      >
-                        ✓ {custom} ×
-                      </button>
-                    ))}
-                </div>
-                <form onSubmit={handleAddCustomTag} className="flex gap-2 pt-1">
-                  <input
-                    type="text"
-                    value={customTag}
-                    onChange={(e) => setCustomTag(e.target.value)}
-                    placeholder="Thêm nhãn riêng (Enter)..."
-                    className="flex-1 px-3 py-1.5 rounded-lg bg-[#FFFDF9] border border-[#EADBC8] text-xs focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="px-3 py-1.5 rounded-lg bg-[#EADBC8]/70 hover:bg-[#EADBC8] text-xs font-semibold cursor-pointer"
-                  >
-                    Thêm
-                  </button>
-                </form>
-              </div>
-
-              <div className="p-4 rounded-xl bg-[#FBF7EE] border border-[#EADBC8] flex flex-col justify-between gap-2">
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#7A6A58]">
-                    <StickyNote className="w-3.5 h-3.5 text-[#D98218]" /> Ghi
-                    chú CSKH
-                  </span>
+      {/* VIEW 1: CRM 360° */}
+      {viewMode === "CRM" && (
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-4">
+          {/* CỘT TRÁI */}
+          <div className="w-full lg:w-[380px] xl:w-[420px] shrink-0 bg-[#FFFDF9] rounded-2xl border border-[#EADBC8] flex flex-col overflow-hidden">
+            <div className="p-4 border-b border-[#EADBC8] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-bold text-base">
+                  Khách hàng ({customers.length})
+                </h2>
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={handleSaveNote}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#D98218] text-white text-xs font-semibold cursor-pointer"
+                    onClick={handleExportCustomers}
+                    title="Xuất CSV"
+                    className="p-2 rounded-xl border border-[#EADBC8] hover:bg-[#FBF7EE] text-[#7A6A58] cursor-pointer"
                   >
-                    <Save className="w-3 h-3" /> Lưu
+                    <Download className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddCustomer(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#D98218] hover:bg-[#C07112] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    Thêm khách
                   </button>
                 </div>
-                <textarea
-                  rows={3}
-                  value={noteDraft}
-                  onChange={(e) => setNoteDraft(e.target.value)}
-                  placeholder="VD: Khách thích ship buổi tối sau 18h, hay lấy pate vị cá ngừ..."
-                  className="w-full p-2.5 rounded-lg bg-[#FFFDF9] border border-[#EADBC8] text-xs focus:outline-none resize-none"
+              </div>
+
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#9C8B7A] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Tìm tên khách hoặc SĐT..."
+                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#FBF7EE] border border-[#EADBC8] text-sm focus:outline-none focus:border-[#D98218]"
                 />
               </div>
-            </div>
 
-            {/* Hồ sơ Thú cưng */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold flex items-center gap-2">
-                  <PawPrint className="w-4 h-4 text-[#D98218]" />
-                  Hồ sơ các Bé Thú Cưng ({detail.pets.length})
-                </h3>
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setShowAddPet(true)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FFF3DF] hover:bg-[#FCE6C2] text-[#D98218] text-xs font-bold cursor-pointer"
+                  onClick={() => setFilterTag("")}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition ${
+                    filterTag === ""
+                      ? "bg-[#14532D] text-white"
+                      : "bg-[#FBF7EE] text-[#7A6A58] border border-[#EADBC8]"
+                  }`}
                 >
-                  <Plus className="w-3.5 h-3.5" /> Thêm bé
+                  Tất cả
                 </button>
+                {PRESET_TAGS.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setFilterTag(filterTag === t ? "" : t)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition ${
+                      filterTag === t
+                        ? "bg-[#14532D] text-white"
+                        : "bg-[#FBF7EE] text-[#7A6A58] border border-[#EADBC8] hover:border-[#D98218]"
+                    }`}
+                  >
+                    {t}
+                  </button>
+                ))}
               </div>
+            </div>
 
-              {detail.pets.length === 0 ? (
-                <p className="text-sm text-[#7A6A58] bg-[#FBF7EE] p-4 rounded-xl border border-dashed border-[#EADBC8]">
-                  Chưa có hồ sơ thú cưng. Bấm "Thêm bé" để lưu giống, cân nặng
-                  và lưu ý Spa/Dị ứng.
+            <div className="flex-1 overflow-y-auto divide-y divide-[#F3EAD8]">
+              {loadingList && (
+                <p className="p-6 text-center text-sm text-[#7A6A58]">
+                  Đang tải...
                 </p>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {detail.pets.map((rawPet) => {
-                    const pet = rawPet as PetWithServiceMeta;
-                    const deleteBlocked = Boolean(
-                      pet.isInService || pet.hasServiceHistory,
-                    );
-                    return (
-                      <div
-                        key={pet.id}
-                        className="p-3.5 rounded-xl bg-[#FBF7EE] border border-[#EADBC8] flex items-start justify-between gap-3"
-                      >
-                        <div className="flex items-start gap-3">
-                          <div className="w-10 h-10 rounded-xl bg-[#FFFDF9] border border-[#EADBC8] flex items-center justify-center text-[#D98218] shrink-0">
-                            {pet.species === "CAT" ? (
-                              <Cat className="w-5 h-5" />
-                            ) : (
-                              <Dog className="w-5 h-5" />
-                            )}
-                          </div>
-                          <div>
-                            <div className="font-bold text-sm flex flex-wrap items-center gap-1.5">
-                              <span>{pet.name}</span>
-                              {pet.weight && (
-                                <span className="px-2 py-0.5 rounded-md bg-[#FFFDF9] border border-[#EADBC8] text-[11px] font-semibold">
-                                  {pet.weight} kg
-                                </span>
-                              )}
-                              {pet.isInService && (
-                                <span className="px-2 py-0.5 rounded-full bg-amber-100 text-[#B86B11] text-[10px] font-bold">
-                                  {pet.inServiceLabel || "Đang gửi dịch vụ"}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-xs text-[#7A6A58]">
-                              {pet.species === "CAT"
-                                ? "Mèo"
-                                : pet.species === "DOG"
-                                  ? "Chó"
-                                  : "Khác"}
-                              {pet.breed ? ` • ${pet.breed}` : ""}
-                            </div>
-                            {pet.note && (
-                              <div className="mt-1.5 text-xs text-rose-700 bg-rose-50 px-2 py-1 rounded-md inline-block">
-                                Lưu ý: {pet.note}
-                              </div>
-                            )}
-                          </div>
+              )}
+              {!loadingList && customers.length === 0 && (
+                <p className="p-6 text-center text-sm text-[#7A6A58]">
+                  Không tìm thấy khách hàng phù hợp.
+                </p>
+              )}
+              {customers.map((c) => {
+                const active = c.id === selectedId;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setSelectedId(c.id)}
+                    className={`w-full text-left p-3.5 transition cursor-pointer ${
+                      active
+                        ? "bg-[#FFF3DF] border-l-4 border-l-[#D98218]"
+                        : "hover:bg-[#FBF7EE]"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-bold text-sm">
+                          <span className="text-xs font-medium text-[#7A6A58] mr-1">
+                            {c.gender === "ANH" ? "Anh" : "Chị"}
+                          </span>
+                          {c.name}
                         </div>
-
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => openEditPet(pet)}
-                            title="Sửa hồ sơ / cân nặng / ghi chú"
-                            className="p-1.5 rounded-lg text-[#7A6A58] hover:text-[#D98218] hover:bg-[#FFF3DF] cursor-pointer"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-
-                          {canDeletePet && (
-                            <button
-                              type="button"
-                              disabled={deleteBlocked}
-                              onClick={() => handleDeletePet(pet.id, pet.name)}
-                              title={
-                                deleteBlocked
-                                  ? "Không thể xóa bé đang gửi hoặc đã có lịch sử Spa/Hotel"
-                                  : "Xóa hồ sơ bé"
-                              }
-                              className={`p-1.5 rounded-lg ${
-                                deleteBlocked
-                                  ? "text-[#9C8B7A]/40 cursor-not-allowed"
-                                  : "text-[#9C8B7A] hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              }`}
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
+                        <div className="text-xs font-mono text-[#7A6A58] mt-0.5">
+                          {c.phone}
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Lịch sử mua hàng */}
-            <div className="space-y-3">
-              <h3 className="text-base font-bold">
-                Lịch sử Đơn hàng ({detail.orders.length})
-              </h3>
-              <div className="overflow-x-auto border border-[#EADBC8] rounded-xl">
-                <table className="w-full text-sm">
-                  <thead className="bg-[#FBF7EE] text-[#7A6A58] text-left border-b border-[#EADBC8]">
-                    <tr>
-                      <th className="px-3 py-2 font-semibold">Thời gian</th>
-                      <th className="px-3 py-2 font-semibold">Chi nhánh</th>
-                      <th className="px-3 py-2 font-semibold">Sản phẩm</th>
-                      <th className="px-3 py-2 font-semibold">Thanh toán</th>
-                      <th className="px-3 py-2 font-semibold text-right">
-                        Tổng tiền
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F3EAD8]">
-                    {detail.orders.length === 0 && (
-                      <tr>
-                        <td
-                          colSpan={5}
-                          className="py-6 text-center text-[#7A6A58]"
-                        >
-                          Khách chưa phát sinh đơn hàng nào.
-                        </td>
-                      </tr>
-                    )}
-                    {detail.orders.map((o) => (
-                      <tr key={o.id}>
-                        <td className="px-3 py-2.5 text-xs">
-                          {new Date(o.createdAt).toLocaleString("vi-VN")}
-                        </td>
-                        <td className="px-3 py-2.5 text-xs font-semibold">
-                          {o.branch?.code ?? "—"}
-                        </td>
-                        <td className="px-3 py-2.5 text-xs">
-                          {o.items
-                            .map(
-                              (it) =>
-                                `${it.product?.name ?? "SP"} (x${it.quantity})`,
-                            )
-                            .join(", ")}
-                        </td>
-                        <td className="px-3 py-2.5 text-xs">
-                          <span className="px-2 py-0.5 rounded bg-[#FBF7EE] border border-[#EADBC8]">
-                            {o.paymentMethod} • {o.status}
+                      <div className="text-right">
+                        <div className="text-xs font-bold text-[#D98218]">
+                          {formatVnd(c.totalSpent)}
+                        </div>
+                        <div className="text-[11px] text-[#7A6A58]">
+                          {c.points}đ • {c.petsCount} bé
+                        </div>
+                      </div>
+                    </div>
+                    {c.tags.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-2">
+                        {c.tags.map((tg) => (
+                          <span
+                            key={tg}
+                            className="px-2 py-0.5 rounded-md bg-emerald-50 text-[#14532D] border border-emerald-200 text-[10px] font-semibold"
+                          >
+                            {tg}
                           </span>
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-bold text-[#D98218]">
-                          {formatVnd(Number(o.totalAmount))}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                        ))}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* CỘT PHẢI */}
+          <div className="flex-1 bg-[#FFFDF9] rounded-2xl border border-[#EADBC8] overflow-y-auto p-5 space-y-6">
+            {!detail ? (
+              <div className="h-full flex flex-col items-center justify-center text-[#7A6A58]">
+                <PawPrint className="w-10 h-10 mb-2 text-[#D98218]/60" />
+                <p className="text-sm">
+                  {loadingDetail
+                    ? "Đang tải hồ sơ..."
+                    : "Chọn một khách hàng để xem chi tiết"}
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-[#EADBC8]">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#FFF3DF] text-[#D98218] text-xs font-bold">
+                        {detail.gender === "ANH" ? "Anh" : "Chị"}
+                      </span>
+                      <h2 className="text-xl font-bold">{detail.name}</h2>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-4 mt-1.5 text-sm text-[#7A6A58]">
+                      <span className="inline-flex items-center gap-1 font-mono">
+                        <Phone className="w-3.5 h-3.5 text-[#D98218]" />{" "}
+                        {detail.phone}
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Award className="w-3.5 h-3.5 text-emerald-600" />{" "}
+                        <strong className="text-[#2C241B]">
+                          {detail.points}
+                        </strong>{" "}
+                        điểm tích lũy
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <ShoppingBag className="w-3.5 h-3.5 text-[#D98218]" />{" "}
+                        Chi tiêu:{" "}
+                        <strong className="text-[#D98218]">
+                          {formatVnd(detail.totalSpent)}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQrResult(null);
+                      setShowQrModal(true);
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#14532D] hover:bg-[#0F3F22] text-white text-sm font-semibold cursor-pointer shrink-0"
+                  >
+                    <QrCode className="w-4 h-4" />
+                    Tạo QR Cọc
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                  <div className="p-4 rounded-xl bg-[#FBF7EE] border border-[#EADBC8] space-y-2.5">
+                    <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#7A6A58]">
+                      <Tag className="w-3.5 h-3.5 text-[#D98218]" /> Nhãn phân
+                      loại (1 chạm)
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {PRESET_TAGS.map((tag) => {
+                        const active = detail.tags.includes(tag);
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => handleToggleTag(tag)}
+                            className={`px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer transition ${
+                              active
+                                ? "bg-[#14532D] text-white"
+                                : "bg-[#FFFDF9] text-[#7A6A58] border border-[#EADBC8] hover:border-[#D98218]"
+                            }`}
+                          >
+                            {active ? "✓ " : "+ "}
+                            {tag}
+                          </button>
+                        );
+                      })}
+                      {detail.tags
+                        .filter((t) => !PRESET_TAGS.includes(t))
+                        .map((custom) => (
+                          <button
+                            key={custom}
+                            type="button"
+                            onClick={() => handleToggleTag(custom)}
+                            className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[#D98218] text-white cursor-pointer"
+                          >
+                            ✓ {custom} ×
+                          </button>
+                        ))}
+                    </div>
+                    <form
+                      onSubmit={handleAddCustomTag}
+                      className="flex gap-2 pt-1"
+                    >
+                      <input
+                        type="text"
+                        value={customTag}
+                        onChange={(e) => setCustomTag(e.target.value)}
+                        placeholder="Thêm nhãn riêng (Enter)..."
+                        className="flex-1 px-3 py-1.5 rounded-lg bg-[#FFFDF9] border border-[#EADBC8] text-xs focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="px-3 py-1.5 rounded-lg bg-[#EADBC8]/70 hover:bg-[#EADBC8] text-xs font-semibold cursor-pointer"
+                      >
+                        Thêm
+                      </button>
+                    </form>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-[#FBF7EE] border border-[#EADBC8] flex flex-col justify-between gap-2">
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#7A6A58]">
+                        <StickyNote className="w-3.5 h-3.5 text-[#D98218]" />{" "}
+                        Ghi chú CSKH
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleSaveNote}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#D98218] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        <Save className="w-3 h-3" /> Lưu
+                      </button>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={noteDraft}
+                      onChange={(e) => setNoteDraft(e.target.value)}
+                      placeholder="VD: Khách thích ship buổi tối sau 18h, hay lấy pate vị cá ngừ..."
+                      className="w-full p-2.5 rounded-lg bg-[#FFFDF9] border border-[#EADBC8] text-xs focus:outline-none resize-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-bold flex items-center gap-2">
+                      <PawPrint className="w-4 h-4 text-[#D98218]" />
+                      Hồ sơ các Bé Thú Cưng ({detail.pets.length})
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddPet(true)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FFF3DF] hover:bg-[#FCE6C2] text-[#D98218] text-xs font-bold cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Thêm bé
+                    </button>
+                  </div>
+
+                  {detail.pets.length === 0 ? (
+                    <p className="text-sm text-[#7A6A58] bg-[#FBF7EE] p-4 rounded-xl border border-dashed border-[#EADBC8]">
+                      Chưa có hồ sơ thú cưng. Bấm "Thêm bé" để lưu giống, cân
+                      nặng và lưu ý Spa/Dị ứng.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {detail.pets.map((rawPet) => {
+                        const pet = rawPet as PetWithServiceMeta;
+                        const deleteBlocked = Boolean(
+                          pet.isInService || pet.hasServiceHistory,
+                        );
+                        return (
+                          <div
+                            key={pet.id}
+                            className="p-3.5 rounded-xl bg-[#FBF7EE] border border-[#EADBC8] flex items-start justify-between gap-3"
+                          >
+                            <div className="flex items-start gap-3">
+                              <div className="w-10 h-10 rounded-xl bg-[#FFFDF9] border border-[#EADBC8] flex items-center justify-center text-[#D98218] shrink-0">
+                                {pet.species === "CAT" ? (
+                                  <Cat className="w-5 h-5" />
+                                ) : (
+                                  <Dog className="w-5 h-5" />
+                                )}
+                              </div>
+                              <div>
+                                <div className="font-bold text-sm flex flex-wrap items-center gap-1.5">
+                                  <span>{pet.name}</span>
+                                  {pet.weight && (
+                                    <span className="px-2 py-0.5 rounded-md bg-[#FFFDF9] border border-[#EADBC8] text-[11px] font-semibold">
+                                      {pet.weight} kg
+                                    </span>
+                                  )}
+                                  {pet.isInService && (
+                                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-[#B86B11] text-[10px] font-bold">
+                                      {pet.inServiceLabel || "Đang gửi dịch vụ"}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs text-[#7A6A58]">
+                                  {pet.species === "CAT"
+                                    ? "Mèo"
+                                    : pet.species === "DOG"
+                                      ? "Chó"
+                                      : "Khác"}
+                                  {pet.breed ? ` • ${pet.breed}` : ""}
+                                </div>
+                                {pet.note && (
+                                  <div className="mt-1.5 text-xs text-rose-700 bg-rose-50 px-2 py-1 rounded-md inline-block">
+                                    Lưu ý: {pet.note}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openEditPet(pet)}
+                                title="Sửa hồ sơ / cân nặng / ghi chú"
+                                className="p-1.5 rounded-lg text-[#7A6A58] hover:text-[#D98218] hover:bg-[#FFF3DF] cursor-pointer"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+
+                              {canDeletePet && (
+                                <button
+                                  type="button"
+                                  disabled={deleteBlocked}
+                                  onClick={() =>
+                                    handleDeletePet(pet.id, pet.name)
+                                  }
+                                  title={
+                                    deleteBlocked
+                                      ? "Không thể xóa bé đang gửi hoặc đã có lịch sử Spa/Hotel"
+                                      : "Xóa hồ sơ bé"
+                                  }
+                                  className={`p-1.5 rounded-lg ${
+                                    deleteBlocked
+                                      ? "text-[#9C8B7A]/40 cursor-not-allowed"
+                                      : "text-[#9C8B7A] hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                  }`}
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-3">
+                  <h3 className="text-base font-bold">
+                    Lịch sử Đơn hàng ({detail.orders.length})
+                  </h3>
+                  <div className="overflow-x-auto border border-[#EADBC8] rounded-xl">
+                    <table className="w-full text-sm">
+                      <thead className="bg-[#FBF7EE] text-[#7A6A58] text-left border-b border-[#EADBC8]">
+                        <tr>
+                          <th className="px-3 py-2 font-semibold">Thời gian</th>
+                          <th className="px-3 py-2 font-semibold">Chi nhánh</th>
+                          <th className="px-3 py-2 font-semibold">Sản phẩm</th>
+                          <th className="px-3 py-2 font-semibold">
+                            Thanh toán
+                          </th>
+                          <th className="px-3 py-2 font-semibold text-right">
+                            Tổng tiền
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#F3EAD8]">
+                        {detail.orders.length === 0 && (
+                          <tr>
+                            <td
+                              colSpan={5}
+                              className="py-6 text-center text-[#7A6A58]"
+                            >
+                              Khách chưa phát sinh đơn hàng nào.
+                            </td>
+                          </tr>
+                        )}
+                        {detail.orders.map((o) => (
+                          <tr key={o.id}>
+                            <td className="px-3 py-2.5 text-xs">
+                              {new Date(o.createdAt).toLocaleString("vi-VN")}
+                            </td>
+                            <td className="px-3 py-2.5 text-xs font-semibold">
+                              {o.branch?.code ?? "—"}
+                            </td>
+                            <td className="px-3 py-2.5 text-xs">
+                              {o.items
+                                .map(
+                                  (it) =>
+                                    `${it.product?.name ?? "SP"} (x${it.quantity})`,
+                                )
+                                .join(", ")}
+                            </td>
+                            <td className="px-3 py-2.5 text-xs">
+                              <span className="px-2 py-0.5 rounded bg-[#FBF7EE] border border-[#EADBC8]">
+                                {o.paymentMethod} • {o.status}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5 text-right font-bold text-[#D98218]">
+                              {formatVnd(Number(o.totalAmount))}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* VIEW 2: NHẮC LỊCH SPA */}
+      {viewMode === "SPA_REMINDERS" && (
+        <div className="flex-1 min-h-0 overflow-y-auto space-y-4">
+          <div className="bg-[#FFFDF9] rounded-2xl border border-[#EADBC8] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-bold text-[#7A6A58]">
+                Ngưỡng nhắc quay lại:
+              </span>
+              {[30, 45, 60].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setDaysSince(d)}
+                  className={`px-3 py-1.5 rounded-xl font-bold border cursor-pointer ${
+                    daysSince === d
+                      ? "bg-[#D98218] text-white border-[#D98218]"
+                      : "bg-[#FBF7EE] text-[#7A6A58] border-[#EADBC8]"
+                  }`}
+                >
+                  &gt; {d} ngày
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate("/spa")}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#14532D] text-white text-xs font-bold cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" /> Mở lịch Spa để đặt hẹn
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <div className="bg-[#FFFDF9] rounded-2xl border border-[#EADBC8] overflow-hidden">
+              <div className="px-4 py-3 border-b border-[#EADBC8] bg-[#FBF7EE] flex items-center justify-between">
+                <h3 className="text-sm font-bold flex items-center gap-2">
+                  <CalendarClock className="w-4 h-4 text-[#D98218]" />
+                  Bé quá {daysSince} ngày chưa Spa lại (
+                  {reminders?.overduePets.length ?? 0})
+                </h3>
+              </div>
+              <div className="divide-y divide-[#F3EAD8]">
+                {loadingReminders ? (
+                  <p className="p-6 text-center text-xs text-[#7A6A58]">
+                    Đang tải...
+                  </p>
+                ) : !reminders || reminders.overduePets.length === 0 ? (
+                  <p className="p-6 text-center text-xs text-[#7A6A58]">
+                    Không có bé nào quá {daysSince} ngày chưa quay lại.
+                  </p>
+                ) : (
+                  reminders.overduePets.map((r) => (
+                    <div
+                      key={r.petId}
+                      className="p-3.5 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div>
+                        <p className="font-bold text-sm">
+                          Bé {r.petName}{" "}
+                          <span className="text-xs font-normal text-[#7A6A58]">
+                            ({r.breed || r.species})
+                          </span>
+                        </p>
+                        <p className="text-[#7A6A58]">
+                          {r.customer.gender === "ANH" ? "Anh" : "Chị"}{" "}
+                          <strong>{r.customer.name}</strong> •{" "}
+                          <span className="font-mono">{r.customer.phone}</span>
+                        </p>
+                        <p className="text-[11px] text-[#7A6A58] mt-0.5">
+                          Lần cuối: {r.lastServiceName} (
+                          {new Date(r.lastVisitAt).toLocaleDateString("vi-VN")})
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0 space-y-1.5">
+                        <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-100 text-[#B86B11] font-bold">
+                          {r.daysSinceLastVisit} ngày
+                        </span>
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => navigate("/spa")}
+                            className="text-[11px] font-bold text-[#14532D] hover:underline cursor-pointer"
+                          >
+                            Đặt lịch ngay →
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
-          </>
-        )}
-      </div>
+
+            <div className="bg-[#FFFDF9] rounded-2xl border border-[#EADBC8] overflow-hidden">
+              <div className="px-4 py-3 border-b border-[#EADBC8] bg-[#FBF7EE] flex items-center justify-between">
+                <h3 className="text-sm font-bold flex items-center gap-2">
+                  <BellRing className="w-4 h-4 text-[#14532D]" />
+                  Lịch hẹn Spa 7 ngày tới (
+                  {reminders?.upcomingAppointments.length ?? 0})
+                </h3>
+              </div>
+              <div className="divide-y divide-[#F3EAD8]">
+                {loadingReminders ? (
+                  <p className="p-6 text-center text-xs text-[#7A6A58]">
+                    Đang tải...
+                  </p>
+                ) : !reminders ||
+                  reminders.upcomingAppointments.length === 0 ? (
+                  <p className="p-6 text-center text-xs text-[#7A6A58]">
+                    Chưa có lịch hẹn Spa nào sắp tới trong 7 ngày.
+                  </p>
+                ) : (
+                  reminders.upcomingAppointments.map((appt) => (
+                    <div
+                      key={appt.id}
+                      className="p-3.5 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div>
+                        <p className="font-bold text-sm">
+                          {appt.code} • Bé {appt.pet.name}
+                        </p>
+                        <p className="text-[#7A6A58]">
+                          {appt.customer.gender === "ANH" ? "Anh" : "Chị"}{" "}
+                          <strong>{appt.customer.name}</strong> •{" "}
+                          <span className="font-mono">
+                            {appt.customer.phone}
+                          </span>
+                        </p>
+                        <p className="text-[11px] text-[#7A6A58] mt-0.5">
+                          {appt.service.name} • {appt.branch.code}
+                        </p>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-[#14532D] font-bold shrink-0">
+                        {new Date(appt.scheduledAt).toLocaleString("vi-VN", {
+                          day: "2-digit",
+                          month: "2-digit",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Thêm Khách Hàng */}
       {showAddCustomer && (
@@ -935,6 +1160,8 @@ export const CustomersPage: React.FC = () => {
           </form>
         </div>
       )}
+
+      {/* Modal Sửa Bé Thú Cưng */}
       {editingPet && detail && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
           <form

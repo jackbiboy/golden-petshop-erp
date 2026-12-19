@@ -58,6 +58,7 @@ interface InvoiceTab {
   customer: Customer | null;
   paymentMethod: PaymentMethod;
   cashGiven: string;
+  pointsToUse: string;
   shippingFee: string;
   shippingProvider: string;
 }
@@ -83,6 +84,7 @@ const createEmptyTab = (indexNumber: number): InvoiceTab => ({
   customer: null,
   paymentMethod: "CASH",
   cashGiven: "",
+  pointsToUse: "",
   shippingFee: "0",
   shippingProvider: "",
 });
@@ -328,7 +330,7 @@ export function PosPage() {
     [soundEnabled, toast, updateActiveTab],
   );
 
-  // Xử lý phím trong ô Scan Barcode (Enter quét mã / mũi tên chọn gợi ý)
+  // Xử lý phím trong ô Scan Barcode
   const handleScanKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown" && scanSuggestions.length > 0) {
       e.preventDefault();
@@ -346,7 +348,6 @@ export function PosPage() {
       const kw = scanInput.trim().toLowerCase();
       if (!kw) return;
 
-      // Ưu tiên khớp chính xác Barcode hoặc SKU (chuẩn máy quét cầm tay)
       const exactProduct = allProducts.find(
         (p) => p.barcode?.toLowerCase() === kw || p.sku.toLowerCase() === kw,
       );
@@ -457,7 +458,7 @@ export function PosPage() {
     focusScanBar();
   };
 
-  // Tính tổng tiền
+  // Tính tổng tiền & Đổi điểm Loyalty
   const subtotal = useMemo(
     () =>
       activeTab.cart.reduce(
@@ -466,8 +467,19 @@ export function PosPage() {
       ),
     [activeTab.cart],
   );
+
+  const maxRedeemPoints = activeTab.customer
+    ? Math.min(activeTab.customer.points, Math.floor(subtotal / 1000))
+    : 0;
+  const parsedPointsToUse = Math.min(
+    maxRedeemPoints,
+    Math.max(0, Math.floor(Number(activeTab.pointsToUse) || 0)),
+  );
+  const loyaltyDiscount = parsedPointsToUse * 1000;
+
   const parsedShippingFee = Math.max(0, Number(activeTab.shippingFee) || 0);
-  const grandTotal = subtotal + parsedShippingFee;
+  const grandTotal =
+    Math.max(0, subtotal - loyaltyDiscount) + parsedShippingFee;
 
   const parsedCashGiven = Number(activeTab.cashGiven) || 0;
   const changeAmount = parsedCashGiven - grandTotal;
@@ -512,6 +524,7 @@ export function PosPage() {
         })),
         paymentMethod: activeTab.paymentMethod,
         shippingFee: parsedShippingFee,
+        ...(parsedPointsToUse > 0 ? { pointsToUse: parsedPointsToUse } : {}),
         ...(activeTab.shippingProvider.trim()
           ? { shippingProvider: activeTab.shippingProvider.trim() }
           : {}),
@@ -534,7 +547,11 @@ export function PosPage() {
 
       await Promise.all([fetchProducts(), fetchOrders()]);
 
-      if (createdOrder.paymentMethod === "VIETQR") {
+      if (
+        createdOrder.paymentMethod === "VIETQR" &&
+        createdOrder.paymentStatus === "PENDING" &&
+        createdOrder.vietQrUrl
+      ) {
         setQrPaidInfo(null);
         setQrOrder(createdOrder);
       } else {
@@ -553,6 +570,7 @@ export function PosPage() {
     parsedCashGiven,
     grandTotal,
     parsedShippingFee,
+    parsedPointsToUse,
     toast,
     focusScanBar,
     updateActiveTab,
@@ -690,7 +708,6 @@ export function PosPage() {
           </button>
         </div>
 
-        {/* Các nút phụ góc phải */}
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -728,11 +745,10 @@ export function PosPage() {
         </div>
       </div>
 
-      {/* Khu vực Cashier chính: 70% Bảng Hóa đơn (trái) - 30% Khách hàng & Thanh toán (phải) */}
+      {/* Khu vực Cashier chính */}
       <div className="lg:flex-1 lg:min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* CỘT TRÁI (8/12 ~ 67-70%): Scan Bar + Bảng Chi tiết Hóa đơn */}
+        {/* CỘT TRÁI */}
         <div className="lg:col-span-8 lg:h-full lg:min-h-0 bg-surface border border-cream-200 rounded-2xl flex flex-col">
-          {/* Thanh Scan Barcode Auto-focus */}
           <div className="shrink-0 p-4 border-b border-cream-200 flex flex-col sm:flex-row gap-2.5 relative">
             <div className="relative flex-1">
               <Barcode className="w-5 h-5 text-amber-600 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -755,7 +771,6 @@ export function PosPage() {
                 F2
               </span>
 
-              {/* Dropdown gợi ý khi gõ tay */}
               {showSuggestions && scanInput.trim() && (
                 <div className="absolute left-0 right-0 top-full mt-1.5 z-30 bg-surface border border-cream-300 rounded-2xl shadow-lg overflow-hidden max-h-80 overflow-y-auto">
                   {scanSuggestions.length === 0 ? (
@@ -818,7 +833,6 @@ export function PosPage() {
             </button>
           </div>
 
-          {/* Bảng Chi tiết Hóa đơn */}
           <div className="flex-1 min-h-0 overflow-x-auto overflow-y-auto">
             {activeTab.cart.length === 0 ? (
               <div className="h-full min-h-[300px] flex flex-col items-center justify-center p-8 text-center space-y-3">
@@ -944,7 +958,6 @@ export function PosPage() {
             )}
           </div>
 
-          {/* Thanh phím tắt gợi ý dưới đáy bảng hóa đơn */}
           <div className="shrink-0 px-4 py-2.5 border-t border-cream-200 bg-cream-100/50 rounded-b-2xl flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-espresso-500">
             <span>
               <kbd className="font-mono font-bold text-espresso-700">F2</kbd>{" "}
@@ -973,9 +986,8 @@ export function PosPage() {
           </div>
         </div>
 
-        {/* CỘT PHẢI (4/12 ~ 30-33%): Khách hàng + Phương thức thanh toán + Nút F10 */}
+        {/* CỘT PHẢI */}
         <div className="lg:col-span-4 lg:h-full lg:min-h-0 flex flex-col gap-3.5">
-          {/* Card Khách hàng */}
           <div className="shrink-0 bg-surface border border-cream-200 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-espresso-700 uppercase tracking-wide">
@@ -985,7 +997,11 @@ export function PosPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    updateActiveTab((t) => ({ ...t, customer: null }));
+                    updateActiveTab((t) => ({
+                      ...t,
+                      customer: null,
+                      pointsToUse: "",
+                    }));
                     setPhoneQuery("");
                   }}
                   className="text-xs font-semibold text-terracotta-600 hover:underline cursor-pointer"
@@ -1039,7 +1055,6 @@ export function PosPage() {
                   <Loader2 className="w-4 h-4 animate-spin text-amber-600 absolute right-3 top-1/2 -translate-y-1/2" />
                 )}
 
-                {/* Gợi ý khách cũ hoặc nút Thêm mới khách hàng */}
                 {phoneQuery.trim().length >= 3 && hasSearchedPhone && (
                   <div className="mt-2 rounded-xl border border-cream-200 bg-cream-50 overflow-hidden divide-y divide-cream-200">
                     {customerResults.map((c) => (
@@ -1047,7 +1062,11 @@ export function PosPage() {
                         key={c.id}
                         type="button"
                         onClick={() => {
-                          updateActiveTab((t) => ({ ...t, customer: c }));
+                          updateActiveTab((t) => ({
+                            ...t,
+                            customer: c,
+                            pointsToUse: "",
+                          }));
                           setPhoneQuery("");
                           focusScanBar();
                         }}
@@ -1083,9 +1102,7 @@ export function PosPage() {
             )}
           </div>
 
-          {/* Card Phương thức Thanh toán & Tổng tiền */}
           <div className="flex-1 min-h-0 bg-surface border border-cream-200 rounded-2xl p-4 flex flex-col justify-between gap-4 overflow-y-auto">
-            {/* 4 Phương thức thanh toán */}
             <div className="space-y-4">
               <p className="text-xs font-bold text-espresso-700 uppercase tracking-wide">
                 Phương thức thanh toán
@@ -1129,7 +1146,6 @@ export function PosPage() {
               </div>
             </div>
 
-            {/* Khối nhập Tiền khách đưa & Tính tiền thừa khi chọn CASH */}
             {activeTab.paymentMethod === "CASH" && (
               <div className="p-3 rounded-xl bg-cream-50 border border-cream-200 space-y-2.5">
                 <div className="flex items-center justify-between">
@@ -1166,7 +1182,6 @@ export function PosPage() {
                   className="w-full px-3 py-2 rounded-xl bg-surface border border-cream-300 text-right text-base font-bold text-espresso-900 tabular-nums focus:outline-none focus:border-amber-500"
                 />
 
-                {/* Mệnh giá gợi ý nhanh */}
                 <div className="grid grid-cols-3 gap-1.5">
                   {[100000, 200000, 500000].map((denom) => (
                     <button
@@ -1210,6 +1225,51 @@ export function PosPage() {
               <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-xs text-amber-800">
                 Xuất QR hoặc chạm thẻ <strong>Visa / NFC</strong> trên thiết bị
                 MPOS, sau đó bấm <strong>Hoàn tất (F10)</strong>.
+              </div>
+            )}
+
+            {/* Đổi điểm Loyalty */}
+            {activeTab.customer && activeTab.customer.points > 0 && (
+              <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-amber-800">
+                    Đổi điểm Loyalty ({activeTab.customer.points} điểm)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveTab((t) => ({
+                        ...t,
+                        pointsToUse: String(maxRedeemPoints),
+                      }))
+                    }
+                    className="text-[11px] font-bold text-amber-700 hover:underline cursor-pointer"
+                  >
+                    Dùng tối đa ({maxRedeemPoints})
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    max={maxRedeemPoints}
+                    value={activeTab.pointsToUse ?? ""}
+                    onChange={(e) =>
+                      updateActiveTab((t) => ({
+                        ...t,
+                        pointsToUse: e.target.value,
+                      }))
+                    }
+                    placeholder="Nhập điểm (1đ = 1.000đ)"
+                    className="flex-1 px-3 py-1.5 rounded-lg bg-surface border border-amber-300 text-xs font-bold tabular-nums focus:outline-none focus:border-amber-500"
+                  />
+                  {parsedPointsToUse > 0 && (
+                    <span className="text-xs font-bold text-sage-700 tabular-nums shrink-0">
+                      -{formatVnd(loyaltyDiscount)}
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1258,7 +1318,7 @@ export function PosPage() {
               )}
             </div>
 
-            {/* Tổng tiền & Nút F10 cực lớn */}
+            {/* Tổng tiền & Nút F10 */}
             <div className="pt-3 border-t border-cream-200 space-y-3 shrink-0">
               <div className="flex justify-between items-baseline">
                 <span className="text-sm font-bold text-espresso-700">
@@ -1281,7 +1341,7 @@ export function PosPage() {
                   <CheckCircle2 className="w-5 h-5" />
                 )}
                 <span>
-                  {activeTab.paymentMethod === "VIETQR"
+                  {activeTab.paymentMethod === "VIETQR" && grandTotal > 0
                     ? "Tạo đơn & Hiện VietQR"
                     : "Hoàn tất & Thanh toán"}
                 </span>
@@ -1300,7 +1360,11 @@ export function PosPage() {
         initialPhone={phoneQuery.trim()}
         onClose={() => setCustomerModalOpen(false)}
         onCreated={(newCustomer) => {
-          updateActiveTab((t) => ({ ...t, customer: newCustomer }));
+          updateActiveTab((t) => ({
+            ...t,
+            customer: newCustomer,
+            pointsToUse: "",
+          }));
           setPhoneQuery("");
           toast.success(
             "Đã thêm khách hàng",
@@ -1310,7 +1374,7 @@ export function PosPage() {
         }}
       />
 
-      {/* Modal 2: Chọn nhanh sản phẩm không tem (F3) */}
+      {/* Modal 2: Chọn nhanh sản phẩm (F3) */}
       {catalogModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-espresso-900/40 backdrop-blur-[2px]">
           <div className="w-full max-w-3xl bg-surface border border-cream-200 rounded-3xl p-6 shadow-xl space-y-4 max-h-[85vh] flex flex-col">
@@ -1468,7 +1532,7 @@ export function PosPage() {
         </div>
       )}
 
-      {/* Modal 4: Tư vấn / Tra cứu Đổi - Trả hàng (F8) */}
+      {/* Modal 4: Đổi / Trả hàng (F8) */}
       {returnModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-espresso-900/40 backdrop-blur-[2px]">
           <div className="w-full max-w-lg bg-surface border border-cream-200 rounded-3xl p-6 shadow-xl space-y-4">

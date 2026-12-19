@@ -55,6 +55,7 @@ export interface CustomerSummary {
   name: string;
   phone: string;
   gender: string;
+  points?: number;
   pets?: PetSummary[];
 }
 

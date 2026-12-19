@@ -186,6 +186,30 @@ router.delete("/pets/:petId", requireAuth, async (req, res, next) => {
   }
 });
 
+router.get("/spa-reminders", requireAuth, async (req, res, next) => {
+  try {
+    const user = req.user!;
+    const requestedBranchId =
+      typeof req.query.branchId === "string" ? req.query.branchId : undefined;
+    const branchId =
+      user.role === "ADMIN" || user.role === "ACCOUNTANT"
+        ? requestedBranchId
+        : (user.branchId ?? undefined);
+
+    const daysSince = Math.max(1, Number(req.query.daysSince ?? 30));
+    const upcomingDays = Math.max(1, Number(req.query.upcomingDays ?? 7));
+
+    const data = await customersCrmService.getSpaReminders({
+      branchId,
+      daysSince,
+      upcomingDays,
+    });
+    return res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get("/:id", requireAuth, async (req, res, next) => {
   try {
     const data = await customersCrmService.getCustomerDetail(

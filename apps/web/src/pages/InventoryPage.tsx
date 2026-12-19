@@ -21,12 +21,30 @@ import {
   X,
   CalendarClock,
   TrendingUp,
+  BellRing,
+  ClipboardCheck,
+  Plus,
+  Trash2,
+  History,
+  CheckCircle2,
 } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
-import { daysUntilExpiry, formatDate, formatVnd } from "@/lib/format";
+import {
+  daysUntilExpiry,
+  formatDate,
+  formatDateTime,
+  formatVnd,
+} from "@/lib/format";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/components/ui/Toast";
-import type { Product } from "@/types";
+import type {
+  Branch,
+  InventoryAlertsResponse,
+  Product,
+  StocktakeBatchesResponse,
+  StocktakeCandidateBatch,
+  StocktakeRecord,
+} from "@/types";
 
 interface BreakBulkResponse {
   message: string;
@@ -43,6 +61,15 @@ interface BreakBulkResponse {
     expiryDate: string | null;
   }>;
 }
+
+interface StocktakeDraftRow {
+  batch: StocktakeCandidateBatch;
+  actualQty: number;
+  reason: string;
+}
+
+type InventoryTab = "STOCK" | "ALERTS" | "STOCKTAKE";
+type AlertDaysFilter = 30 | 60;
 
 function getExpiryBadge(expiryDate: string | null) {
   const days = daysUntilExpiry(expiryDate);
@@ -64,8 +91,15 @@ function getExpiryBadge(expiryDate: string | null) {
   if (days <= 30) {
     return {
       label: `Còn ${days} ngày • ${formatDate(expiryDate)}`,
-      className: "bg-amber-100 text-amber-700 border-amber-300",
+      className: "bg-amber-100 text-amber-800 border-amber-300",
       isUrgent: true,
+    };
+  }
+  if (days <= 60) {
+    return {
+      label: `Còn ${days} ngày • ${formatDate(expiryDate)}`,
+      className: "bg-amber-50 text-amber-700 border-amber-200",
+      isUrgent: false,
     };
   }
   return {
@@ -80,8 +114,15 @@ export function InventoryPage() {
   const toast = useToast();
 
   const canViewCostPrice = user?.role !== "STAFF";
+  const canCreateStocktake = user?.role === "ADMIN" || user?.role === "MANAGER";
+  const canViewStocktakes =
+    user?.role === "ADMIN" ||
+    user?.role === "MANAGER" ||
+    user?.role === "ACCOUNTANT";
 
-  // Lưu catalog đầy đủ để luôn tra được quan hệ Bao cha <-> Túi chiết
+  const [activeTab, setActiveTab] = useState<InventoryTab>("STOCK");
+
+  // Catalog & Products
   const [catalog, setCatalog] = useState<Product[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -89,11 +130,33 @@ export function InventoryPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("ALL");
   const [onlyNearExpiry, setOnlyNearExpiry] = useState(false);
+  const [onlyLowStock, setOnlyLowStock] = useState(false);
   const [expandedProductIds, setExpandedProductIds] = useState<
     Record<string, boolean>
   >({});
 
-  // State Modal Xả bao 10kg -> 1kg
+  // Smart Alerts (FEFO 30/60 ngày & Low Stock)
+  const [alerts, setAlerts] = useState<InventoryAlertsResponse | null>(null);
+  const [alertDays, setAlertDays] = useState<AlertDaysFilter>(60);
+  const [loadingAlerts, setLoadingAlerts] = useState(false);
+
+  // Stocktake (Phiếu Kiểm kho)
+  const [stocktakeBranches, setStocktakeBranches] = useState<Branch[]>([]);
+  const [stocktakeBranchId, setStocktakeBranchId] = useState<string>("");
+  const [candidateBatches, setCandidateBatches] = useState<
+    StocktakeCandidateBatch[]
+  >([]);
+  const [batchSearch, setBatchSearch] = useState("");
+  const [draftRows, setDraftRows] = useState<StocktakeDraftRow[]>([]);
+  const [stocktakeNote, setStocktakeNote] = useState("");
+  const [submittingStocktake, setSubmittingStocktake] = useState(false);
+  const [stocktakes, setStocktakes] = useState<StocktakeRecord[]>([]);
+  const [loadingStocktakes, setLoadingStocktakes] = useState(false);
+  const [expandedStocktakeIds, setExpandedStocktakeIds] = useState<
+    Record<string, boolean>
+  >({});
+
+  // Modal Xả bao 10kg -> 1kg
   const [breakBulkPair, setBreakBulkPair] = useState<{
     parent: Product;
     child: Product;
@@ -127,12 +190,73 @@ export function InventoryPage() {
     [toast],
   );
 
+  const fetchAlerts = useCallback(
+    async (days: AlertDaysFilter = alertDays) => {
+      setLoadingAlerts(true);
+      try {
+        const { data } = await api.get<ApiEnvelope<InventoryAlertsResponse>>(
+          "/products/alerts",
+          { params: { days } },
+        );
+        setAlerts(unwrap(data));
+      } catch (err) {
+        toast.error("Không tải được cảnh báo kho", getErrorMessage(err));
+      } finally {
+        setLoadingAlerts(false);
+      }
+    },
+    [alertDays, toast],
+  );
+
+  const fetchStocktakeData = useCallback(
+    async (branchOverride?: string) => {
+      if (!canViewStocktakes) return;
+      setLoadingStocktakes(true);
+      try {
+        const [historyRes, batchesRes] = await Promise.all([
+          api.get<ApiEnvelope<StocktakeRecord[]>>("/products/stocktakes"),
+          canCreateStocktake
+            ? api.get<ApiEnvelope<StocktakeBatchesResponse>>(
+                "/products/stocktakes/batches",
+                {
+                  params: branchOverride ? { branchId: branchOverride } : {},
+                },
+              )
+            : Promise.resolve(null),
+        ]);
+
+        setStocktakes(unwrap(historyRes.data));
+        if (batchesRes) {
+          const payload = unwrap(batchesRes.data);
+          setStocktakeBranches(payload.branches);
+          setStocktakeBranchId(payload.branchId);
+          setCandidateBatches(payload.batches);
+        }
+      } catch (err) {
+        toast.error("Không tải được dữ liệu kiểm kho", getErrorMessage(err));
+      } finally {
+        setLoadingStocktakes(false);
+      }
+    },
+    [canViewStocktakes, canCreateStocktake, toast],
+  );
+
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void fetchCatalogAndProducts(searchTerm);
     }, 220);
     return () => window.clearTimeout(timer);
   }, [searchTerm, fetchCatalogAndProducts]);
+
+  useEffect(() => {
+    void fetchAlerts(alertDays);
+  }, [alertDays, fetchAlerts]);
+
+  useEffect(() => {
+    if (activeTab === "STOCKTAKE" && canViewStocktakes) {
+      void fetchStocktakeData();
+    }
+  }, [activeTab, canViewStocktakes, fetchStocktakeData]);
 
   // Map quan hệ Bao lớn <-> Túi chiết
   const { childByParentId, parentById } = useMemo(() => {
@@ -165,20 +289,28 @@ export function InventoryPage() {
         });
         if (!hasUrgentBatch) return false;
       }
+      if (onlyLowStock) {
+        const threshold = p.minStock ?? 5;
+        if (p.totalStock > threshold) return false;
+      }
       return true;
     });
-  }, [products, selectedCategory, onlyNearExpiry]);
+  }, [products, selectedCategory, onlyNearExpiry, onlyLowStock]);
 
-  // Thống kê KPI trên cùng (dựa theo toàn bộ kho chi nhánh)
+  // Thống kê KPI trên cùng
   const kpi = useMemo(() => {
     let totalUnits = 0;
     let urgentBatchCount = 0;
+    let lowStockCount = 0;
     let totalCostValue = 0;
     let totalRetailValue = 0;
 
     for (const p of catalog) {
       totalUnits += p.totalStock;
       totalRetailValue += p.totalStock * p.sellPrice;
+      if (p.totalStock <= (p.minStock ?? 5)) {
+        lowStockCount += 1;
+      }
       if (typeof p.costPrice === "number") {
         totalCostValue += p.totalStock * p.costPrice;
       }
@@ -195,10 +327,17 @@ export function InventoryPage() {
       inStockSkuCount: catalog.filter((p) => p.totalStock > 0).length,
       totalUnits,
       urgentBatchCount,
+      lowStockCount,
       totalCostValue,
       totalRetailValue,
     };
   }, [catalog]);
+
+  const totalAlertBadge =
+    (alerts?.summary.expiredCount ?? 0) +
+    (alerts?.summary.within30Count ?? 0) +
+    (alerts?.summary.within60Count ?? 0) +
+    (alerts?.summary.lowStockCount ?? 0);
 
   const toggleExpand = (productId: string) => {
     setExpandedProductIds((prev) => ({
@@ -207,7 +346,6 @@ export function InventoryPage() {
     }));
   };
 
-  // Xác định cặp Bao cha - Túi con khi bấm nút Xả bao
   const openBreakBulkForProduct = (product: Product) => {
     let parent: Product | undefined;
     let child: Product | undefined;
@@ -265,11 +403,124 @@ export function InventoryPage() {
 
       toast.success(res.message, `Lô chiết mới: ${createdBatches}`);
       setBreakBulkPair(null);
-      await fetchCatalogAndProducts(searchTerm);
+      await Promise.all([
+        fetchCatalogAndProducts(searchTerm),
+        fetchAlerts(alertDays),
+      ]);
     } catch (err) {
       toast.error("Xả bao thất bại", getErrorMessage(err));
     } finally {
       setBreakingBulk(false);
+    }
+  };
+
+  // Lọc lô cho form Phiếu Kiểm kho
+  const filteredCandidateBatches = useMemo(() => {
+    const kw = batchSearch.trim().toLowerCase();
+    const addedIds = new Set(draftRows.map((r) => r.batch.batchId));
+    return candidateBatches
+      .filter((b) => !addedIds.has(b.batchId))
+      .filter((b) => {
+        if (!kw) return true;
+        return (
+          b.batchCode.toLowerCase().includes(kw) ||
+          b.product.sku.toLowerCase().includes(kw) ||
+          b.product.name.toLowerCase().includes(kw)
+        );
+      })
+      .slice(0, 12);
+  }, [candidateBatches, batchSearch, draftRows]);
+
+  const addBatchToDraft = (batch: StocktakeCandidateBatch) => {
+    setDraftRows((prev) => [
+      ...prev,
+      { batch, actualQty: batch.systemQty, reason: "" },
+    ]);
+    setBatchSearch("");
+  };
+
+  const updateDraftActualQty = (batchId: string, nextActual: number) => {
+    const clamped = Math.max(
+      0,
+      Math.floor(Number.isFinite(nextActual) ? nextActual : 0),
+    );
+    setDraftRows((prev) =>
+      prev.map((r) =>
+        r.batch.batchId === batchId ? { ...r, actualQty: clamped } : r,
+      ),
+    );
+  };
+
+  const updateDraftDiffQty = (batchId: string, nextDiff: number) => {
+    const safeDiff = Math.floor(Number.isFinite(nextDiff) ? nextDiff : 0);
+    setDraftRows((prev) =>
+      prev.map((r) => {
+        if (r.batch.batchId !== batchId) return r;
+        const computedActual = Math.max(0, r.batch.systemQty + safeDiff);
+        return { ...r, actualQty: computedActual };
+      }),
+    );
+  };
+
+  const updateDraftReason = (batchId: string, reason: string) => {
+    setDraftRows((prev) =>
+      prev.map((r) => (r.batch.batchId === batchId ? { ...r, reason } : r)),
+    );
+  };
+
+  const removeDraftRow = (batchId: string) => {
+    setDraftRows((prev) => prev.filter((r) => r.batch.batchId !== batchId));
+  };
+
+  const handleSubmitStocktake = async (e: FormEvent) => {
+    e.preventDefault();
+    if (draftRows.length === 0) {
+      toast.warning("Vui lòng chọn ít nhất 1 lô hàng để kiểm kho");
+      return;
+    }
+    if (stocktakeNote.trim().length < 3) {
+      toast.warning("Vui lòng nhập ghi chú phiếu kiểm kho (tối thiểu 3 ký tự)");
+      return;
+    }
+    const invalidRow = draftRows.find((r) => r.reason.trim().length < 3);
+    if (invalidRow) {
+      toast.warning(
+        "Thiếu lý do điều chỉnh",
+        `Lô ${invalidRow.batch.batchCode} cần nhập lý do tối thiểu 3 ký tự`,
+      );
+      return;
+    }
+
+    setSubmittingStocktake(true);
+    try {
+      const { data } = await api.post<ApiEnvelope<StocktakeRecord>>(
+        "/products/stocktakes",
+        {
+          ...(stocktakeBranchId ? { branchId: stocktakeBranchId } : {}),
+          note: stocktakeNote.trim(),
+          items: draftRows.map((r) => ({
+            batchId: r.batch.batchId,
+            actualQty: r.actualQty,
+            reason: r.reason.trim(),
+          })),
+        },
+      );
+      const created = unwrap(data);
+      toast.success(
+        `Đã chốt phiếu kiểm kho ${created.code}`,
+        `Đã cập nhật tồn kho ${created.items.length} lô & ghi AuditLog`,
+      );
+      setDraftRows([]);
+      setStocktakeNote("");
+      await Promise.all([
+        fetchCatalogAndProducts(searchTerm),
+        fetchAlerts(alertDays),
+        fetchStocktakeData(stocktakeBranchId || undefined),
+      ]);
+    } catch (err) {
+      toast.error("Lập phiếu kiểm kho thất bại", getErrorMessage(err));
+    } finally {
+      setSubmittingStocktake(false);
     }
   };
 
@@ -325,10 +576,14 @@ export function InventoryPage() {
           </div>
         </div>
 
-        <div className="bg-surface border border-cream-200 rounded-2xl p-4 flex items-center gap-3.5">
+        <button
+          type="button"
+          onClick={() => setActiveTab("ALERTS")}
+          className="text-left bg-surface hover:bg-cream-50 border border-cream-200 rounded-2xl p-4 flex items-center gap-3.5 transition cursor-pointer"
+        >
           <div
             className={`w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0 ${
-              kpi.urgentBatchCount > 0
+              kpi.urgentBatchCount > 0 || kpi.lowStockCount > 0
                 ? "bg-amber-100 border-amber-300 text-amber-700"
                 : "bg-sage-50 border-sage-600/20 text-sage-600"
             }`}
@@ -337,16 +592,16 @@ export function InventoryPage() {
           </div>
           <div>
             <p className="text-xs font-medium text-espresso-500">
-              Lô cận date (FEFO ≤ 30 ngày)
+              Cảnh báo FEFO / Sắp hết
             </p>
             <p className="text-xl font-bold text-espresso-900 tabular-nums">
               {kpi.urgentBatchCount}{" "}
               <span className="text-xs font-medium text-espresso-500">
-                lô hàng
+                lô ≤30d • {kpi.lowStockCount} sắp hết
               </span>
             </p>
           </div>
-        </div>
+        </button>
 
         {canViewCostPrice ? (
           <div className="bg-surface border border-cream-200 rounded-2xl p-4 flex items-center gap-3.5">
@@ -379,323 +634,984 @@ export function InventoryPage() {
         )}
       </div>
 
-      {/* Bộ lọc & Tìm kiếm */}
-      <div className="bg-surface border border-cream-200 rounded-2xl p-4 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
-        <div className="flex flex-col sm:flex-row gap-2.5 flex-1">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-espresso-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Tìm tên không dấu, mã SKU, Barcode..."
-              className="w-full pl-10 pr-4 py-2 rounded-xl bg-cream-50 border border-cream-200 text-sm text-espresso-900 placeholder:text-espresso-400 focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
-            />
-          </div>
+      {/* Sub-navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-2 bg-surface border border-cream-200 rounded-2xl p-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab("STOCK")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+            activeTab === "STOCK"
+              ? "bg-amber-500 text-white shadow-xs"
+              : "bg-cream-50 text-espresso-700 hover:bg-cream-100"
+          }`}
+        >
+          <Boxes className="w-4 h-4" />
+          Tồn kho & Lô FEFO
+        </button>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            {categories.map((cat) => (
+        <button
+          type="button"
+          onClick={() => setActiveTab("ALERTS")}
+          className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+            activeTab === "ALERTS"
+              ? "bg-amber-500 text-white shadow-xs"
+              : "bg-cream-50 text-espresso-700 hover:bg-cream-100"
+          }`}
+        >
+          <BellRing className="w-4 h-4" />
+          Cảnh báo Kho thông minh
+          {totalAlertBadge > 0 && (
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
+                activeTab === "ALERTS"
+                  ? "bg-white/25 text-white"
+                  : "bg-terracotta-50 text-terracotta-700 border border-terracotta-600/20"
+              }`}
+            >
+              {totalAlertBadge}
+            </span>
+          )}
+        </button>
+
+        {canViewStocktakes && (
+          <button
+            type="button"
+            onClick={() => setActiveTab("STOCKTAKE")}
+            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+              activeTab === "STOCKTAKE"
+                ? "bg-amber-500 text-white shadow-xs"
+                : "bg-cream-50 text-espresso-700 hover:bg-cream-100"
+            }`}
+          >
+            <ClipboardCheck className="w-4 h-4" />
+            Phiếu Kiểm kho & Điều chỉnh
+          </button>
+        )}
+      </div>
+
+      {/* TAB 1: TỒN KHO & LÔ FEFO */}
+      {activeTab === "STOCK" && (
+        <>
+          <div className="bg-surface border border-cream-200 rounded-2xl p-4 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+            <div className="flex flex-col sm:flex-row gap-2.5 flex-1">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-espresso-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Tìm tên không dấu, mã SKU, Barcode..."
+                  className="w-full pl-10 pr-4 py-2 rounded-xl bg-cream-50 border border-cream-200 text-sm text-espresso-900 placeholder:text-espresso-400 focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`shrink-0 px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                      selectedCategory === cat
+                        ? "bg-amber-500 text-white border-amber-500"
+                        : "bg-cream-50 text-espresso-700 border-cream-200 hover:bg-cream-100"
+                    }`}
+                  >
+                    {cat === "ALL" ? "Tất cả nhóm" : cat}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
-                key={cat}
                 type="button"
-                onClick={() => setSelectedCategory(cat)}
-                className={`shrink-0 px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
-                  selectedCategory === cat
-                    ? "bg-amber-500 text-white border-amber-500"
+                onClick={() => setOnlyNearExpiry((v) => !v)}
+                className={`px-3 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition cursor-pointer ${
+                  onlyNearExpiry
+                    ? "bg-amber-100 text-amber-800 border-amber-300"
                     : "bg-cream-50 text-espresso-700 border-cream-200 hover:bg-cream-100"
                 }`}
               >
-                {cat === "ALL" ? "Tất cả nhóm" : cat}
+                <CalendarClock className="w-3.5 h-3.5" />
+                Cận date (≤ 30 ngày)
               </button>
-            ))}
+
+              <button
+                type="button"
+                onClick={() => setOnlyLowStock((v) => !v)}
+                className={`px-3 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition cursor-pointer ${
+                  onlyLowStock
+                    ? "bg-terracotta-50 text-terracotta-700 border-terracotta-600/30"
+                    : "bg-cream-50 text-espresso-700 border-cream-200 hover:bg-cream-100"
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                Sắp hết tồn
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fetchCatalogAndProducts(searchTerm)}
+                className="px-3 py-2 rounded-xl bg-cream-100 hover:bg-cream-200 border border-cream-200 text-espresso-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
+                />
+                Làm mới
+              </button>
+            </div>
           </div>
-        </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setOnlyNearExpiry((v) => !v)}
-            className={`px-3 py-2 rounded-xl text-xs font-semibold border flex items-center gap-1.5 transition cursor-pointer ${
-              onlyNearExpiry
-                ? "bg-amber-100 text-amber-800 border-amber-300"
-                : "bg-cream-50 text-espresso-700 border-cream-200 hover:bg-cream-100"
-            }`}
-          >
-            <CalendarClock className="w-3.5 h-3.5" />
-            Cận date (≤ 30 ngày)
-          </button>
+          <div className="bg-surface border border-cream-200 rounded-2xl overflow-hidden">
+            {loading && products.length === 0 ? (
+              <div className="p-12 flex flex-col items-center justify-center gap-2 text-espresso-500">
+                <Loader2 className="w-6 h-6 animate-spin text-amber-600" />
+                <span className="text-sm">
+                  Đang tải dữ liệu kho chi nhánh...
+                </span>
+              </div>
+            ) : displayedProducts.length === 0 ? (
+              <div className="p-12 text-center text-sm text-espresso-500">
+                Không có sản phẩm nào khớp bộ lọc hiện tại.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-cream-100/80 border-b border-cream-200 text-[11px] uppercase tracking-wider text-espresso-500">
+                      <th className="py-3 pl-4 pr-2 font-semibold w-8"></th>
+                      <th className="py-3 px-3 font-semibold">
+                        Sản phẩm / SKU
+                      </th>
+                      <th className="py-3 px-3 font-semibold">Nhóm</th>
+                      {canViewCostPrice && (
+                        <th className="py-3 px-3 font-semibold text-right">
+                          Giá vốn
+                        </th>
+                      )}
+                      <th className="py-3 px-3 font-semibold text-right">
+                        Giá bán
+                      </th>
+                      {canViewCostPrice && (
+                        <th className="py-3 px-3 font-semibold text-right">
+                          Lợi nhuận
+                        </th>
+                      )}
+                      <th className="py-3 px-3 font-semibold text-right">
+                        Tồn kho
+                      </th>
+                      <th className="py-3 px-3 font-semibold">
+                        Lô xuất trước (FEFO)
+                      </th>
+                      <th className="py-3 pl-3 pr-4 font-semibold text-right">
+                        Thao tác
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-cream-100">
+                    {displayedProducts.map((product) => {
+                      const isExpanded = Boolean(
+                        expandedProductIds[product.id],
+                      );
+                      const firstBatch = product.batches[0];
+                      const linkedChild = childByParentId.get(product.id);
+                      const linkedParent = product.parentId
+                        ? parentById.get(product.parentId)
+                        : undefined;
+                      const canBreakBulk = Boolean(linkedChild || linkedParent);
+                      const threshold = product.minStock ?? 5;
 
-          <button
-            type="button"
-            onClick={() => fetchCatalogAndProducts(searchTerm)}
-            className="px-3 py-2 rounded-xl bg-cream-100 hover:bg-cream-200 border border-cream-200 text-espresso-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
-            />
-            Làm mới
-          </button>
-        </div>
-      </div>
+                      const margin =
+                        canViewCostPrice &&
+                        typeof product.costPrice === "number"
+                          ? product.sellPrice - product.costPrice
+                          : null;
+                      const marginPct =
+                        margin !== null && product.sellPrice > 0
+                          ? Math.round((margin / product.sellPrice) * 100)
+                          : null;
 
-      {/* Bảng Tồn kho & Lô FEFO */}
-      <div className="bg-surface border border-cream-200 rounded-2xl overflow-hidden">
-        {loading && products.length === 0 ? (
-          <div className="p-12 flex flex-col items-center justify-center gap-2 text-espresso-500">
-            <Loader2 className="w-6 h-6 animate-spin text-amber-600" />
-            <span className="text-sm">Đang tải dữ liệu kho chi nhánh...</span>
-          </div>
-        ) : displayedProducts.length === 0 ? (
-          <div className="p-12 text-center text-sm text-espresso-500">
-            Không có sản phẩm nào khớp bộ lọc hiện tại.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-cream-100/80 border-b border-cream-200 text-[11px] uppercase tracking-wider text-espresso-500">
-                  <th className="py-3 pl-4 pr-2 font-semibold w-8"></th>
-                  <th className="py-3 px-3 font-semibold">Sản phẩm / SKU</th>
-                  <th className="py-3 px-3 font-semibold">Nhóm</th>
-                  {canViewCostPrice && (
-                    <th className="py-3 px-3 font-semibold text-right">
-                      Giá vốn
-                    </th>
-                  )}
-                  <th className="py-3 px-3 font-semibold text-right">
-                    Giá bán
-                  </th>
-                  {canViewCostPrice && (
-                    <th className="py-3 px-3 font-semibold text-right">
-                      Lợi nhuận
-                    </th>
-                  )}
-                  <th className="py-3 px-3 font-semibold text-right">
-                    Tồn kho
-                  </th>
-                  <th className="py-3 px-3 font-semibold">
-                    Lô xuất trước (FEFO)
-                  </th>
-                  <th className="py-3 pl-3 pr-4 font-semibold text-right">
-                    Thao tác
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-cream-100">
-                {displayedProducts.map((product) => {
-                  const isExpanded = Boolean(expandedProductIds[product.id]);
-                  const firstBatch = product.batches[0];
-                  const linkedChild = childByParentId.get(product.id);
-                  const linkedParent = product.parentId
-                    ? parentById.get(product.parentId)
-                    : undefined;
-                  const canBreakBulk = Boolean(linkedChild || linkedParent);
-
-                  const margin =
-                    canViewCostPrice && typeof product.costPrice === "number"
-                      ? product.sellPrice - product.costPrice
-                      : null;
-                  const marginPct =
-                    margin !== null && product.sellPrice > 0
-                      ? Math.round((margin / product.sellPrice) * 100)
-                      : null;
-
-                  return (
-                    <Fragment key={product.id}>
-                      <tr className="hover:bg-cream-50/70 transition">
-                        <td className="py-3.5 pl-4 pr-2">
-                          {product.batches.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => toggleExpand(product.id)}
-                              title="Xem chi tiết các lô FEFO"
-                              className="p-1 rounded-lg hover:bg-cream-200 text-espresso-500 cursor-pointer"
-                            >
-                              {isExpanded ? (
-                                <ChevronDown className="w-4 h-4" />
-                              ) : (
-                                <ChevronRight className="w-4 h-4" />
+                      return (
+                        <Fragment key={product.id}>
+                          <tr className="hover:bg-cream-50/70 transition">
+                            <td className="py-3.5 pl-4 pr-2">
+                              {product.batches.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpand(product.id)}
+                                  title="Xem chi tiết các lô FEFO"
+                                  className="p-1 rounded-lg hover:bg-cream-200 text-espresso-500 cursor-pointer"
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown className="w-4 h-4" />
+                                  ) : (
+                                    <ChevronRight className="w-4 h-4" />
+                                  )}
+                                </button>
                               )}
-                            </button>
-                          )}
-                        </td>
+                            </td>
 
-                        <td className="py-3.5 px-3">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-bold text-sm text-espresso-900">
-                              {product.name}
-                            </span>
-                            {linkedChild && (
-                              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-bold">
-                                Bao lớn (1→{linkedChild.conversionRate})
-                              </span>
-                            )}
-                            {linkedParent && (
-                              <span className="px-2 py-0.5 rounded-full bg-cream-100 border border-cream-300 text-espresso-700 text-[10px] font-semibold">
-                                Túi chiết từ {linkedParent.sku}
-                              </span>
-                            )}
-                          </div>
-                          <p className="font-mono text-[11px] text-espresso-500 mt-0.5">
-                            SKU: {product.sku}
-                            {product.barcode ? ` • BC: ${product.barcode}` : ""}
-                          </p>
-                        </td>
-
-                        <td className="py-3.5 px-3 text-espresso-700">
-                          {product.category}
-                        </td>
-
-                        {canViewCostPrice && (
-                          <td className="py-3.5 px-3 text-right font-medium text-espresso-700 tabular-nums whitespace-nowrap">
-                            {formatVnd(product.costPrice)}
-                          </td>
-                        )}
-
-                        <td className="py-3.5 px-3 text-right font-bold text-espresso-900 tabular-nums whitespace-nowrap">
-                          {formatVnd(product.sellPrice)}
-                        </td>
-
-                        {canViewCostPrice && (
-                          <td className="py-3.5 px-3 text-right tabular-nums whitespace-nowrap">
-                            {margin !== null ? (
-                              <div>
-                                <span className="font-semibold text-sage-700">
-                                  {formatVnd(margin)}
+                            <td className="py-3.5 px-3">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-sm text-espresso-900">
+                                  {product.name}
                                 </span>
-                                <span className="ml-1 text-[10px] text-espresso-500">
-                                  ({marginPct}%)
-                                </span>
+                                {linkedChild && (
+                                  <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-bold">
+                                    Bao lớn (1→{linkedChild.conversionRate})
+                                  </span>
+                                )}
+                                {linkedParent && (
+                                  <span className="px-2 py-0.5 rounded-full bg-cream-100 border border-cream-300 text-espresso-700 text-[10px] font-semibold">
+                                    Túi chiết từ {linkedParent.sku}
+                                  </span>
+                                )}
                               </div>
-                            ) : (
-                              "—"
-                            )}
-                          </td>
-                        )}
-
-                        <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center px-2.5 py-1 rounded-lg font-bold tabular-nums ${
-                              product.totalStock <= 0
-                                ? "bg-terracotta-50 text-terracotta-700"
-                                : product.totalStock <= 5
-                                  ? "bg-amber-100 text-amber-800"
-                                  : "bg-sage-50 text-sage-700"
-                            }`}
-                          >
-                            {product.totalStock} {product.unit}
-                          </span>
-                        </td>
-
-                        <td className="py-3.5 px-3">
-                          {firstBatch ? (
-                            <div className="space-y-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className="font-mono font-semibold text-espresso-900">
-                                  {firstBatch.batchCode}
-                                </span>
-                                <span className="text-espresso-500 tabular-nums">
-                                  (SL: {firstBatch.quantity})
-                                </span>
-                              </div>
-                              <div>
-                                {(() => {
-                                  const badge = getExpiryBadge(
-                                    firstBatch.expiryDate,
-                                  );
-                                  return (
-                                    <span
-                                      className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold border ${badge.className}`}
-                                    >
-                                      {badge.label}
-                                    </span>
-                                  );
-                                })()}
-                              </div>
-                            </div>
-                          ) : (
-                            <span className="text-espresso-400">
-                              Hết lô tồn
-                            </span>
-                          )}
-                        </td>
-
-                        <td className="py-3.5 pl-3 pr-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            {product.batches.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => toggleExpand(product.id)}
-                                className="px-2.5 py-1.5 rounded-xl bg-cream-100 hover:bg-cream-200 text-espresso-700 font-semibold cursor-pointer"
-                              >
-                                {isExpanded
-                                  ? "Ẩn lô"
-                                  : `${product.batches.length} lô`}
-                              </button>
-                            )}
-
-                            {canBreakBulk && (
-                              <button
-                                type="button"
-                                onClick={() => openBreakBulkForProduct(product)}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold shadow-xs transition cursor-pointer"
-                              >
-                                <Scissors className="w-3.5 h-3.5" />
-                                Xả bao
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-
-                      {/* Dòng xổ chi tiết tất cả các lô theo thứ tự FEFO */}
-                      {isExpanded && product.batches.length > 0 && (
-                        <tr className="bg-cream-50/90">
-                          <td
-                            colSpan={canViewCostPrice ? 9 : 7}
-                            className="px-6 py-3"
-                          >
-                            <div className="rounded-xl border border-cream-200 bg-surface p-3 space-y-2">
-                              <p className="text-[11px] font-bold text-espresso-700 uppercase tracking-wide">
-                                Thứ tự xuất kho FEFO (Lô trên cùng xuất trước)
+                              <p className="font-mono text-[11px] text-espresso-500 mt-0.5">
+                                SKU: {product.sku}
+                                {product.barcode
+                                  ? ` • BC: ${product.barcode}`
+                                  : ""}
                               </p>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                                {product.batches.map((b, idx) => {
-                                  const badge = getExpiryBadge(b.expiryDate);
-                                  return (
-                                    <div
-                                      key={b.batchId}
-                                      className="p-2.5 rounded-xl bg-cream-50 border border-cream-200 flex items-center justify-between gap-2"
-                                    >
-                                      <div>
-                                        <p className="font-mono font-bold text-espresso-900">
-                                          #{idx + 1} • {b.batchCode}
-                                        </p>
+                            </td>
+
+                            <td className="py-3.5 px-3 text-espresso-700">
+                              {product.category}
+                            </td>
+
+                            {canViewCostPrice && (
+                              <td className="py-3.5 px-3 text-right font-medium text-espresso-700 tabular-nums whitespace-nowrap">
+                                {formatVnd(product.costPrice)}
+                              </td>
+                            )}
+
+                            <td className="py-3.5 px-3 text-right font-bold text-espresso-900 tabular-nums whitespace-nowrap">
+                              {formatVnd(product.sellPrice)}
+                            </td>
+
+                            {canViewCostPrice && (
+                              <td className="py-3.5 px-3 text-right tabular-nums whitespace-nowrap">
+                                {margin !== null ? (
+                                  <div>
+                                    <span className="font-semibold text-sage-700">
+                                      {formatVnd(margin)}
+                                    </span>
+                                    <span className="ml-1 text-[10px] text-espresso-500">
+                                      ({marginPct}%)
+                                    </span>
+                                  </div>
+                                ) : (
+                                  "—"
+                                )}
+                              </td>
+                            )}
+
+                            <td className="py-3.5 px-3 text-right whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center px-2.5 py-1 rounded-lg font-bold tabular-nums ${
+                                  product.totalStock <= 0
+                                    ? "bg-terracotta-50 text-terracotta-700"
+                                    : product.totalStock <= threshold
+                                      ? "bg-amber-100 text-amber-800"
+                                      : "bg-sage-50 text-sage-700"
+                                }`}
+                              >
+                                {product.totalStock} {product.unit}
+                              </span>
+                            </td>
+
+                            <td className="py-3.5 px-3">
+                              {firstBatch ? (
+                                <div className="space-y-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-mono font-semibold text-espresso-900">
+                                      {firstBatch.batchCode}
+                                    </span>
+                                    <span className="text-espresso-500 tabular-nums">
+                                      (SL: {firstBatch.quantity})
+                                    </span>
+                                  </div>
+                                  <div>
+                                    {(() => {
+                                      const badge = getExpiryBadge(
+                                        firstBatch.expiryDate,
+                                      );
+                                      return (
                                         <span
-                                          className={`inline-block mt-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border ${badge.className}`}
+                                          className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold border ${badge.className}`}
                                         >
                                           {badge.label}
                                         </span>
-                                      </div>
-                                      <span className="text-xs font-bold text-espresso-900 tabular-nums">
-                                        {b.quantity} {product.unit}
-                                      </span>
-                                    </div>
-                                  );
-                                })}
+                                      );
+                                    })()}
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="text-espresso-400">
+                                  Hết lô tồn
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-3.5 pl-3 pr-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                {product.batches.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleExpand(product.id)}
+                                    className="px-2.5 py-1.5 rounded-xl bg-cream-100 hover:bg-cream-200 text-espresso-700 font-semibold cursor-pointer"
+                                  >
+                                    {isExpanded
+                                      ? "Ẩn lô"
+                                      : `${product.batches.length} lô`}
+                                  </button>
+                                )}
+
+                                {canBreakBulk && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openBreakBulkForProduct(product)
+                                    }
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold shadow-xs transition cursor-pointer"
+                                  >
+                                    <Scissors className="w-3.5 h-3.5" />
+                                    Xả bao
+                                  </button>
+                                )}
                               </div>
-                            </div>
+                            </td>
+                          </tr>
+
+                          {isExpanded && product.batches.length > 0 && (
+                            <tr className="bg-cream-50/90">
+                              <td
+                                colSpan={canViewCostPrice ? 9 : 7}
+                                className="px-6 py-3"
+                              >
+                                <div className="rounded-xl border border-cream-200 bg-surface p-3 space-y-2">
+                                  <p className="text-[11px] font-bold text-espresso-700 uppercase tracking-wide">
+                                    Thứ tự xuất kho FEFO (Lô trên cùng xuất
+                                    trước)
+                                  </p>
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                    {product.batches.map((b, idx) => {
+                                      const badge = getExpiryBadge(
+                                        b.expiryDate,
+                                      );
+                                      return (
+                                        <div
+                                          key={b.batchId}
+                                          className="p-2.5 rounded-xl bg-cream-50 border border-cream-200 flex items-center justify-between gap-2"
+                                        >
+                                          <div>
+                                            <p className="font-mono font-bold text-espresso-900">
+                                              #{idx + 1} • {b.batchCode}
+                                            </p>
+                                            <span
+                                              className={`inline-block mt-1 px-2 py-0.5 rounded-md text-[10px] font-semibold border ${badge.className}`}
+                                            >
+                                              {badge.label}
+                                            </span>
+                                          </div>
+                                          <span className="text-xs font-bold text-espresso-900 tabular-nums">
+                                            {b.quantity} {product.unit}
+                                          </span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* TAB 2: CẢNH BÁO KHO THÔNG MINH */}
+      {activeTab === "ALERTS" && (
+        <div className="space-y-4">
+          <div className="bg-surface border border-cream-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-espresso-700 mr-1">
+                Cửa sổ cảnh báo HSD:
+              </span>
+              {([30, 60] as AlertDaysFilter[]).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setAlertDays(d)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    alertDays === d
+                      ? "bg-amber-500 text-white border-amber-500"
+                      : "bg-cream-50 text-espresso-700 border-cream-200 hover:bg-cream-100"
+                  }`}
+                >
+                  Trong {d} ngày tới
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void fetchAlerts(alertDays)}
+              className="px-3 py-2 rounded-xl bg-cream-100 hover:bg-cream-200 border border-cream-200 text-espresso-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loadingAlerts ? "animate-spin" : ""}`}
+              />
+              Quét lại kho
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="bg-surface border border-cream-200 rounded-2xl overflow-hidden flex flex-col">
+              <div className="px-4 py-3.5 border-b border-cream-200 flex items-center justify-between bg-cream-50">
+                <div className="flex items-center gap-2">
+                  <CalendarClock className="w-4 h-4 text-amber-600" />
+                  <h3 className="text-sm font-bold text-espresso-900">
+                    Lô hàng Hết hạn & Cận date (FEFO)
+                  </h3>
+                </div>
+                <span className="text-xs font-bold text-amber-700 tabular-nums">
+                  {alerts?.expiryAlerts.length ?? 0} lô
+                </span>
+              </div>
+
+              {loadingAlerts && !alerts ? (
+                <div className="p-10 flex justify-center">
+                  <Loader2 className="w-5 h-5 animate-spin text-amber-600" />
+                </div>
+              ) : !alerts || alerts.expiryAlerts.length === 0 ? (
+                <div className="p-10 text-center space-y-2 text-xs text-espresso-500">
+                  <CheckCircle2 className="w-8 h-8 text-sage-600 mx-auto" />
+                  <p>
+                    Không có lô hàng nào hết hạn hoặc cận date trong {alertDays}{" "}
+                    ngày tới.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-cream-200 text-[11px] uppercase text-espresso-500 bg-cream-100/60">
+                        <th className="py-2.5 px-3 font-semibold">
+                          Sản phẩm / Lô
+                        </th>
+                        <th className="py-2.5 px-3 font-semibold">Chi nhánh</th>
+                        <th className="py-2.5 px-3 font-semibold text-right">
+                          Tồn lô
+                        </th>
+                        <th className="py-2.5 px-3 font-semibold text-right">
+                          Trạng thái HSD
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-cream-100">
+                      {alerts.expiryAlerts.map((item) => (
+                        <tr
+                          key={item.inventoryId}
+                          className="hover:bg-cream-50/70"
+                        >
+                          <td className="py-3 px-3">
+                            <p className="font-bold text-espresso-900">
+                              {item.productName}
+                            </p>
+                            <p className="font-mono text-[11px] text-espresso-500">
+                              {item.sku} • Lô: <strong>{item.batchCode}</strong>
+                            </p>
+                          </td>
+                          <td className="py-3 px-3 font-mono text-espresso-700">
+                            {item.branchCode}
+                          </td>
+                          <td className="py-3 px-3 text-right font-bold tabular-nums">
+                            {item.quantity} {item.unit}
+                          </td>
+                          <td className="py-3 px-3 text-right">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                item.severity === "EXPIRED"
+                                  ? "bg-terracotta-50 text-terracotta-700 border-terracotta-600/25"
+                                  : item.severity === "CRITICAL_30"
+                                    ? "bg-amber-100 text-amber-800 border-amber-300"
+                                    : "bg-amber-50 text-amber-700 border-amber-200"
+                              }`}
+                            >
+                              {item.daysRemaining <= 0
+                                ? `Hết hạn (${formatDate(item.expiryDate)})`
+                                : `Còn ${item.daysRemaining} ngày (${formatDate(item.expiryDate)})`}
+                            </span>
                           </td>
                         </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="bg-surface border border-cream-200 rounded-2xl overflow-hidden flex flex-col">
+              <div className="px-4 py-3.5 border-b border-cream-200 flex items-center justify-between bg-cream-50">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-terracotta-600" />
+                  <h3 className="text-sm font-bold text-espresso-900">
+                    Sản phẩm Sắp hết / Hết tồn kho
+                  </h3>
+                </div>
+                <span className="text-xs font-bold text-terracotta-700 tabular-nums">
+                  {alerts?.lowStockAlerts.length ?? 0} SKU
+                </span>
+              </div>
+
+              {loadingAlerts && !alerts ? (
+                <div className="p-10 flex justify-center">
+                  <Loader2 className="w-5 h-5 animate-spin text-amber-600" />
+                </div>
+              ) : !alerts || alerts.lowStockAlerts.length === 0 ? (
+                <div className="p-10 text-center space-y-2 text-xs text-espresso-500">
+                  <CheckCircle2 className="w-8 h-8 text-sage-600 mx-auto" />
+                  <p>Tất cả sản phẩm đều đạt ngưỡng tồn kho an toàn.</p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-cream-200 text-[11px] uppercase text-espresso-500 bg-cream-100/60">
+                        <th className="py-2.5 px-3 font-semibold">
+                          Sản phẩm / SKU
+                        </th>
+                        <th className="py-2.5 px-3 font-semibold text-right">
+                          Tồn hiện tại
+                        </th>
+                        <th className="py-2.5 px-3 font-semibold text-right">
+                          Định mức
+                        </th>
+                        <th className="py-2.5 px-3 font-semibold text-right">
+                          Cần nhập thêm
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-cream-100">
+                      {alerts.lowStockAlerts.map((item) => (
+                        <tr
+                          key={item.productId}
+                          className="hover:bg-cream-50/70"
+                        >
+                          <td className="py-3 px-3">
+                            <p className="font-bold text-espresso-900">
+                              {item.name}
+                            </p>
+                            <p className="font-mono text-[11px] text-espresso-500">
+                              {item.sku} • {item.category}
+                            </p>
+                          </td>
+                          <td className="py-3 px-3 text-right">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-md font-bold tabular-nums ${
+                                item.severity === "OUT_OF_STOCK"
+                                  ? "bg-terracotta-50 text-terracotta-700"
+                                  : "bg-amber-100 text-amber-800"
+                              }`}
+                            >
+                              {item.totalStock} {item.unit}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-right text-espresso-600 tabular-nums">
+                            {item.minStock} {item.unit}
+                          </td>
+                          <td className="py-3 px-3 text-right font-bold text-amber-700 tabular-nums">
+                            {item.shortageQty > 0
+                              ? `+${item.shortageQty} ${item.unit}`
+                              : "Chạm ngưỡng"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: PHIẾU KIỂM KHO & ĐIỀU CHỈNH TỒN KHO */}
+      {activeTab === "STOCKTAKE" && canViewStocktakes && (
+        <div className="space-y-5">
+          {canCreateStocktake && (
+            <form
+              onSubmit={handleSubmitStocktake}
+              className="bg-surface border border-cream-200 rounded-2xl p-5 space-y-4"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-espresso-900 flex items-center gap-2">
+                    <ClipboardCheck className="w-5 h-5 text-amber-600" />
+                    Lập Phiếu Kiểm kho / Điều chỉnh tồn kho theo Lô
+                  </h3>
+                  <p className="text-xs text-espresso-500 mt-0.5">
+                    Cập nhật atomic vào tồn kho chi nhánh và bắt buộc ghi nhận
+                    lý do vào AuditLog.
+                  </p>
+                </div>
+
+                {stocktakeBranches.length > 0 && (
+                  <select
+                    value={stocktakeBranchId}
+                    disabled={user?.role !== "ADMIN"}
+                    onChange={(e) => {
+                      const nextBranch = e.target.value;
+                      setStocktakeBranchId(nextBranch);
+                      setDraftRows([]);
+                      void fetchStocktakeData(nextBranch);
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-cream-50 border border-cream-200 text-xs font-bold text-espresso-900 focus:outline-none focus:border-amber-500 disabled:opacity-75"
+                  >
+                    {stocktakeBranches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        Chi nhánh: {b.code} — {b.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div className="relative">
+                <Search className="w-4 h-4 text-espresso-400 absolute left-3.5 top-3" />
+                <input
+                  type="text"
+                  value={batchSearch}
+                  onChange={(e) => setBatchSearch(e.target.value)}
+                  placeholder="Gõ tên sản phẩm, SKU hoặc mã lô (VD: LOT-MED-CAN-DATE) để thêm vào phiếu kiểm..."
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-cream-50 border border-cream-200 text-xs text-espresso-900 placeholder:text-espresso-400 focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
+                />
+
+                {batchSearch.trim() && (
+                  <div className="mt-1.5 rounded-xl border border-cream-300 bg-surface shadow-md divide-y divide-cream-100 max-h-60 overflow-y-auto">
+                    {filteredCandidateBatches.length === 0 ? (
+                      <div className="p-3 text-center text-xs text-espresso-500">
+                        Không tìm thấy lô hàng phù hợp (hoặc đã thêm vào phiếu).
+                      </div>
+                    ) : (
+                      filteredCandidateBatches.map((b) => (
+                        <button
+                          key={b.batchId}
+                          type="button"
+                          onClick={() => addBatchToDraft(b)}
+                          className="w-full px-3.5 py-2.5 text-left hover:bg-amber-50 flex items-center justify-between gap-3 cursor-pointer"
+                        >
+                          <div>
+                            <p className="text-xs font-bold text-espresso-900">
+                              {b.product.name}
+                            </p>
+                            <p className="text-[11px] font-mono text-espresso-500">
+                              {b.product.sku} • Lô:{" "}
+                              <strong>{b.batchCode}</strong>
+                              {b.expiryDate
+                                ? ` • HSD ${formatDate(b.expiryDate)}`
+                                : ""}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-xs font-bold text-espresso-700 tabular-nums">
+                              HT: {b.systemQty} {b.product.unit}
+                            </span>
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500 text-white text-[11px] font-bold">
+                              <Plus className="w-3 h-3" /> Chọn
+                            </span>
+                          </div>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {draftRows.length > 0 && (
+                <div className="overflow-x-auto rounded-xl border border-cream-200">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-cream-100/80 border-b border-cream-200 text-[11px] uppercase text-espresso-500">
+                        <th className="py-2.5 px-3 font-semibold">
+                          Sản phẩm / Lô
+                        </th>
+                        <th className="py-2.5 px-3 font-semibold text-right">
+                          Tồn hệ thống
+                        </th>
+                        <th className="py-2.5 px-3 font-semibold text-center w-28">
+                          Thực tế
+                        </th>
+                        <th className="py-2.5 px-3 font-semibold text-center w-28">
+                          Chênh lệch (+/-)
+                        </th>
+                        <th className="py-2.5 px-3 font-semibold">
+                          Lý do điều chỉnh (*)
+                        </th>
+                        <th className="py-2.5 px-3 w-10"></th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-cream-100">
+                      {draftRows.map((row) => {
+                        const diff = row.actualQty - row.batch.systemQty;
+                        return (
+                          <tr key={row.batch.batchId}>
+                            <td className="py-2.5 px-3">
+                              <p className="font-bold text-espresso-900">
+                                {row.batch.product.name}
+                              </p>
+                              <p className="font-mono text-[11px] text-espresso-500">
+                                {row.batch.batchCode}
+                                {row.batch.expiryDate
+                                  ? ` • HSD ${formatDate(row.batch.expiryDate)}`
+                                  : ""}
+                              </p>
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-bold tabular-nums text-espresso-700">
+                              {row.batch.systemQty} {row.batch.product.unit}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <input
+                                type="number"
+                                min={0}
+                                value={row.actualQty}
+                                onChange={(e) =>
+                                  updateDraftActualQty(
+                                    row.batch.batchId,
+                                    Number(e.target.value),
+                                  )
+                                }
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-cream-50 border border-cream-300 text-center font-bold tabular-nums focus:outline-none focus:border-amber-500"
+                              />
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <input
+                                type="number"
+                                value={diff}
+                                onChange={(e) =>
+                                  updateDraftDiffQty(
+                                    row.batch.batchId,
+                                    Number(e.target.value),
+                                  )
+                                }
+                                className={`w-full px-2.5 py-1.5 rounded-lg border text-center font-bold tabular-nums focus:outline-none focus:border-amber-500 ${
+                                  diff < 0
+                                    ? "bg-terracotta-50 border-terracotta-600/30 text-terracotta-700"
+                                    : diff > 0
+                                      ? "bg-sage-50 border-sage-600/30 text-sage-700"
+                                      : "bg-cream-50 border-cream-200 text-espresso-600"
+                                }`}
+                              />
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <input
+                                type="text"
+                                required
+                                value={row.reason}
+                                onChange={(e) =>
+                                  updateDraftReason(
+                                    row.batch.batchId,
+                                    e.target.value,
+                                  )
+                                }
+                                placeholder="VD: Hao hụt rách bao / Hủy hàng hết hạn..."
+                                className="w-full px-3 py-1.5 rounded-lg bg-cream-50 border border-cream-200 text-xs focus:outline-none focus:border-amber-500"
+                              />
+                            </td>
+                            <td className="py-2.5 px-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  removeDraftRow(row.batch.batchId)
+                                }
+                                className="p-1 rounded-lg text-espresso-400 hover:text-terracotta-600 hover:bg-terracotta-50 cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
+                <div className="flex-1">
+                  <label className="block text-xs font-semibold text-espresso-700 mb-1">
+                    Ghi chú chung phiếu kiểm kho (*)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={stocktakeNote}
+                    onChange={(e) => setStocktakeNote(e.target.value)}
+                    placeholder="VD: Kiểm kho định kỳ cuối tuần / Xử lý lô cận date..."
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-cream-50 border border-cream-200 text-xs focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submittingStocktake || draftRows.length === 0}
+                  className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shrink-0"
+                >
+                  {submittingStocktake ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4" />
+                  )}
+                  Chốt Phiếu Kiểm kho ({draftRows.length} lô)
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Lịch sử Phiếu Kiểm kho */}
+          <div className="bg-surface border border-cream-200 rounded-2xl overflow-hidden">
+            <div className="px-4 py-3.5 border-b border-cream-200 flex items-center justify-between bg-cream-50">
+              <div className="flex items-center gap-2">
+                <History className="w-4 h-4 text-amber-600" />
+                <h3 className="text-sm font-bold text-espresso-900">
+                  Lịch sử Phiếu Kiểm kho & Điều chỉnh tồn
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  void fetchStocktakeData(stocktakeBranchId || undefined)
+                }
+                className="px-2.5 py-1.5 rounded-lg bg-cream-100 hover:bg-cream-200 text-xs font-semibold text-espresso-700 flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${loadingStocktakes ? "animate-spin" : ""}`}
+                />
+                Làm mới
+              </button>
+            </div>
+
+            {loadingStocktakes && stocktakes.length === 0 ? (
+              <div className="p-10 flex justify-center">
+                <Loader2 className="w-5 h-5 animate-spin text-amber-600" />
+              </div>
+            ) : stocktakes.length === 0 ? (
+              <div className="p-10 text-center text-xs text-espresso-500">
+                Chưa có phiếu kiểm kho nào được ghi nhận.
+              </div>
+            ) : (
+              <div className="divide-y divide-cream-100">
+                {stocktakes.map((st) => {
+                  const isOpen = Boolean(expandedStocktakeIds[st.id]);
+                  return (
+                    <div key={st.id} className="p-4 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-bold text-xs px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800">
+                            {st.code}
+                          </span>
+                          <span className="text-xs font-bold text-espresso-900">
+                            {st.branch.code}
+                          </span>
+                          <span className="text-xs text-espresso-500">
+                            • {st.staff.fullName} •{" "}
+                            {formatDateTime(st.createdAt)}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedStocktakeIds((prev) => ({
+                              ...prev,
+                              [st.id]: !prev[st.id],
+                            }))
+                          }
+                          className="px-3 py-1 rounded-lg bg-cream-100 hover:bg-cream-200 text-xs font-semibold text-espresso-700 cursor-pointer"
+                        >
+                          {isOpen
+                            ? "Thu gọn"
+                            : `Xem ${st.items.length} lô điều chỉnh`}
+                        </button>
+                      </div>
+
+                      <p className="text-xs text-espresso-700">
+                        <strong>Ghi chú:</strong> {st.note}
+                      </p>
+
+                      {isOpen && (
+                        <div className="overflow-x-auto rounded-xl border border-cream-200 bg-cream-50/70">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="border-b border-cream-200 text-[11px] uppercase text-espresso-500">
+                                <th className="py-2 px-3">Sản phẩm / Lô</th>
+                                <th className="py-2 px-3 text-right">
+                                  Hệ thống
+                                </th>
+                                <th className="py-2 px-3 text-right">
+                                  Thực tế
+                                </th>
+                                <th className="py-2 px-3 text-right">
+                                  Chênh lệch
+                                </th>
+                                <th className="py-2 px-3">Lý do</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-cream-200/70">
+                              {st.items.map((it) => (
+                                <tr key={it.id}>
+                                  <td className="py-2 px-3">
+                                    <span className="font-bold text-espresso-900">
+                                      {it.product.name}
+                                    </span>{" "}
+                                    <span className="font-mono text-[11px] text-espresso-500">
+                                      ({it.batch.batchCode})
+                                    </span>
+                                  </td>
+                                  <td className="py-2 px-3 text-right tabular-nums">
+                                    {it.systemQty} {it.product.unit}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-bold tabular-nums">
+                                    {it.actualQty} {it.product.unit}
+                                  </td>
+                                  <td
+                                    className={`py-2 px-3 text-right font-bold tabular-nums ${
+                                      it.diffQty < 0
+                                        ? "text-terracotta-700"
+                                        : it.diffQty > 0
+                                          ? "text-sage-700"
+                                          : "text-espresso-500"
+                                    }`}
+                                  >
+                                    {it.diffQty > 0
+                                      ? `+${it.diffQty}`
+                                      : it.diffQty}
+                                  </td>
+                                  <td className="py-2 px-3 text-espresso-700">
+                                    {it.reason}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
                       )}
-                    </Fragment>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Modal Xả bao 10kg -> Túi 1kg */}
       {breakBulkPair && (
@@ -724,7 +1640,6 @@ export function InventoryPage() {
               </div>
             </div>
 
-            {/* Sơ đồ quy đổi trực quan */}
             <div className="grid grid-cols-11 items-center gap-2 p-3.5 rounded-2xl bg-cream-50 border border-cream-200">
               <div className="col-span-5 space-y-0.5">
                 <span className="text-[10px] font-bold uppercase text-espresso-500">
@@ -776,7 +1691,6 @@ export function InventoryPage() {
                 />
               </div>
 
-              {/* Preview kết quả */}
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between text-xs">
                 <span className="text-amber-800 font-medium">
                   Số lượng túi chiết sẽ nhận:

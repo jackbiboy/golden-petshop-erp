@@ -1,5 +1,6 @@
 // apps/api/src/modules/customers/customers.crm.service.ts
 import { prisma } from "../../config/prisma";
+import { SpaStatus } from "@prisma/client";
 
 // Cấu hình VietQR mặc định của chuỗi Golden Petshop (ưu tiên đọc từ .env nếu đã cấu hình ở POS)
 const VIETQR_BANK_ID = process.env.VIETQR_BANK_ID || "MB";
@@ -287,6 +288,144 @@ export const customersCrmService = {
       amount: params.amount,
       description: addInfo,
       vietQrUrl,
+    };
+  },
+
+  async getSpaReminders(params: {
+    branchId?: string;
+    daysSince: number;
+    upcomingDays: number;
+  }) {
+    const now = new Date();
+    const overdueCutoff = new Date(now);
+    overdueCutoff.setDate(overdueCutoff.getDate() - params.daysSince);
+
+    const upcomingEnd = new Date(now);
+    upcomingEnd.setDate(upcomingEnd.getDate() + params.upcomingDays);
+
+    // 1. Lịch hẹn sắp tới (BOOKED trong upcomingDays ngày tới) để gọi nhắc lịch
+    const upcomingAppointments = await prisma.spaAppointment.findMany({
+      where: {
+        ...(params.branchId && params.branchId !== "ALL"
+          ? { branchId: params.branchId }
+          : {}),
+        status: "BOOKED",
+        scheduledAt: {
+          gte: now,
+          lte: upcomingEnd,
+        },
+      },
+      include: {
+        branch: { select: { id: true, code: true, name: true } },
+        customer: {
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            gender: true,
+            points: true,
+          },
+        },
+        pet: {
+          select: {
+            id: true,
+            name: true,
+            species: true,
+            breed: true,
+            weight: true,
+          },
+        },
+        service: {
+          select: { id: true, code: true, name: true },
+        },
+      },
+      orderBy: { scheduledAt: "asc" },
+      take: 50,
+    });
+
+    // 2. Các bé từng đi Spa (COMPLETED / PAID) nhưng > daysSince ngày chưa quay lại
+    const pets = await prisma.pet.findMany({
+      where: {
+        spaAppointments: {
+          some: {
+            status: { in: ["COMPLETED", "PAID"] },
+            ...(params.branchId && params.branchId !== "ALL"
+              ? { branchId: params.branchId }
+              : {}),
+          },
+        },
+      },
+      include: {
+        customer: {
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            gender: true,
+            points: true,
+            tags: true,
+          },
+        },
+        spaAppointments: {
+          where: {
+            status: { not: "CANCELLED" },
+            ...(params.branchId && params.branchId !== "ALL"
+              ? { branchId: params.branchId }
+              : {}),
+          },
+          include: {
+            branch: { select: { id: true, code: true, name: true } },
+            service: { select: { id: true, code: true, name: true } },
+          },
+          orderBy: { scheduledAt: "desc" },
+        },
+      },
+    });
+
+    const overduePets = pets
+      .map((pet) => {
+        const hasUpcomingOrActive = pet.spaAppointments.some(
+          (a) =>
+            a.status === "BOOKED" ||
+            a.status === "CHECKED_IN" ||
+            a.status === "IN_PROGRESS",
+        );
+        if (hasUpcomingOrActive) return null;
+
+        const lastCompleted = pet.spaAppointments.find(
+          (a) => a.status === "COMPLETED" || a.status === "PAID",
+        );
+        if (!lastCompleted) return null;
+
+        const lastVisitAt =
+          lastCompleted.completedAt ?? lastCompleted.scheduledAt;
+        if (lastVisitAt > overdueCutoff) return null;
+
+        const daysSinceLastVisit = Math.floor(
+          (now.getTime() - lastVisitAt.getTime()) / (1000 * 60 * 60 * 24),
+        );
+
+        return {
+          petId: pet.id,
+          petName: pet.name,
+          species: pet.species,
+          breed: pet.breed,
+          weight: pet.weight,
+          customer: pet.customer,
+          branch: lastCompleted.branch,
+          lastServiceName: lastCompleted.service.name,
+          lastVisitAt,
+          daysSinceLastVisit,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null)
+      .sort((a, b) => b.daysSinceLastVisit - a.daysSinceLastVisit);
+
+    return {
+      daysSince: params.daysSince,
+      upcomingDays: params.upcomingDays,
+      overduePets,
+      upcomingAppointments,
     };
   },
 };

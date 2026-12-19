@@ -146,6 +146,7 @@ export default function SpaPage() {
   const [payMethod, setPayMethod] = useState<PaymentMethod>("CASH");
   const [payExtraFee, setPayExtraFee] = useState("0");
   const [payDiscount, setPayDiscount] = useState("0");
+  const [payPointsToUse, setPayPointsToUse] = useState("0");
   const [checkoutQr, setCheckoutQr] = useState<{
     qrUrl: string;
     amountToPay: number;
@@ -198,7 +199,6 @@ export default function SpaPage() {
     };
   }, [socket, loadData]);
 
-  // Auto check còn chỗ & giá theo cân nặng
   useEffect(() => {
     if (!openCreate || !formBranchId || !formScheduledAt || !formServiceId)
       return;
@@ -320,8 +320,31 @@ export default function SpaPage() {
     setPayMethod("CASH");
     setPayExtraFee(String(appt.extraFee));
     setPayDiscount(String(appt.discountAmount));
+    setPayPointsToUse("0");
     setCheckoutQr(null);
   };
+
+  const spaBaseRemaining = checkoutTarget
+    ? Math.max(
+        0,
+        checkoutTarget.servicePrice +
+          (Number(payExtraFee) || 0) -
+          (Number(payDiscount) || 0) -
+          (checkoutTarget.depositPaid ? checkoutTarget.depositAmount : 0),
+      )
+    : 0;
+  const spaMaxPoints = checkoutTarget
+    ? Math.min(
+        checkoutTarget.customer.points ?? 0,
+        Math.floor(spaBaseRemaining / 1000),
+      )
+    : 0;
+  const spaPointsNum = Math.min(
+    spaMaxPoints,
+    Math.max(0, Math.floor(Number(payPointsToUse) || 0)),
+  );
+  const spaLoyaltyDiscount = spaPointsNum * 1000;
+  const spaFinalToPay = Math.max(0, spaBaseRemaining - spaLoyaltyDiscount);
 
   const handleCheckoutSubmit = async () => {
     if (!checkoutTarget) return;
@@ -333,6 +356,7 @@ export default function SpaPage() {
           paymentMethod: payMethod,
           extraFee: Number(payExtraFee) || 0,
           discountAmount: Number(payDiscount) || 0,
+          pointsToUse: spaPointsNum,
         },
       );
       const data = unwrap<{ qrUrl: string | null; amountToPay: number }>(
@@ -346,8 +370,11 @@ export default function SpaPage() {
         setCheckoutTarget(null);
       }
       await loadData();
-    } catch {
-      notify("err", "Lỗi thanh toán hóa đơn Spa.");
+    } catch (err: any) {
+      notify(
+        "err",
+        err?.response?.data?.message || "Lỗi thanh toán hóa đơn Spa.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -521,7 +548,7 @@ export default function SpaPage() {
         </button>
       </div>
 
-      {/* Thanh Quản trị Bảng giá Spa (chỉ Admin/Manager thấy) */}
+      {/* Thanh Quản trị Bảng giá Spa */}
       {canManageCatalog && meta.services.length > 0 && (
         <div className="bg-[#FFFDF9] p-3.5 rounded-2xl border border-[#E6DEC8] flex flex-wrap items-center gap-2">
           <span className="text-xs font-bold text-[#7A6A58] mr-1">
@@ -640,7 +667,6 @@ export default function SpaPage() {
                         </p>
                       )}
 
-                      {/* Nút thao tác 1 chạm */}
                       <div className="flex flex-wrap gap-1.5 pt-1">
                         {item.status === "BOOKED" && (
                           <>
@@ -728,7 +754,7 @@ export default function SpaPage() {
         })}
       </div>
 
-      {/* Bảng đơn đã thanh toán (nếu bật) */}
+      {/* Bảng đơn đã thanh toán */}
       {showPaid && (
         <div className="bg-[#FFFDF9] rounded-2xl border border-[#E6DEC8] p-4">
           <h2 className="font-bold text-sm mb-3 text-[#14532D]">
@@ -806,7 +832,6 @@ export default function SpaPage() {
                 }}
               />
 
-              {/* Cân nặng thực tế & Chi nhánh */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold mb-1">
@@ -841,7 +866,6 @@ export default function SpaPage() {
                 </div>
               </div>
 
-              {/* Dịch vụ & Giờ hẹn */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold mb-1">
@@ -895,7 +919,6 @@ export default function SpaPage() {
                 </select>
               </div>
 
-              {/* Box Check Còn chỗ & Giá tự động */}
               {availability && (
                 <div
                   className={`p-3 rounded-xl border text-xs flex items-center justify-between ${
@@ -1111,22 +1134,43 @@ export default function SpaPage() {
                   </select>
                 </div>
 
+                {(checkoutTarget.customer.points ?? 0) > 0 && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-[#B86B11]">
+                        Đổi điểm Loyalty (Có: {checkoutTarget.customer.points}
+                        đ)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPayPointsToUse(String(spaMaxPoints))}
+                        className="font-bold text-[#D98218] underline cursor-pointer"
+                      >
+                        Dùng tối đa ({spaMaxPoints})
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={spaMaxPoints}
+                        value={payPointsToUse}
+                        onChange={(e) => setPayPointsToUse(e.target.value)}
+                        className="flex-1 px-3 py-1.5 rounded-lg border border-amber-300 bg-white font-bold tabular-nums"
+                      />
+                      <span className="font-bold text-[#14532D] shrink-0">
+                        -{formatVnd(spaLoyaltyDiscount)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
                 <div className="p-3 rounded-xl bg-[#14532D]/10 border border-[#14532D]/20 flex items-center justify-between">
                   <span className="font-semibold text-[#14532D]">
                     Cần thu còn lại:
                   </span>
                   <span className="text-lg font-bold text-[#14532D]">
-                    {formatVnd(
-                      Math.max(
-                        0,
-                        checkoutTarget.servicePrice +
-                          (Number(payExtraFee) || 0) -
-                          (Number(payDiscount) || 0) -
-                          (checkoutTarget.depositPaid
-                            ? checkoutTarget.depositAmount
-                            : 0),
-                      ),
-                    )}
+                    {formatVnd(spaFinalToPay)}
                   </span>
                 </div>
 

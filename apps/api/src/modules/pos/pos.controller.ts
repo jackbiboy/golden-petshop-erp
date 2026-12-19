@@ -2,7 +2,8 @@ import type { Request, Response } from "express";
 import { env } from "../../config/env";
 import { AppError } from "../../utils/appError";
 import { asyncHandler } from "../../utils/asyncHandler";
-import { createOrderSchema, vietqrWebhookSchema } from "./pos.schema";
+// import { createOrderSchema, vietqrWebhookSchema } from "./pos.schema";
+import { createOrderSchema } from "./pos.schema";
 import { posService } from "./pos.service";
 
 export const posController = {
@@ -25,27 +26,27 @@ export const posController = {
     });
   }),
 
-  vietqrWebhook: asyncHandler(async (req: Request, res: Response) => {
-    const secret = req.headers["x-webhook-secret"];
-    if (secret !== env.VIETQR_WEBHOOK_SECRET) {
-      throw new AppError(
-        "Webhook secret không hợp lệ",
-        401,
-        "INVALID_WEBHOOK_SECRET",
-      );
-    }
+  // vietqrWebhook: asyncHandler(async (req: Request, res: Response) => {
+  //   const secret = req.headers["x-webhook-secret"];
+  //   if (secret !== env.VIETQR_WEBHOOK_SECRET) {
+  //     throw new AppError(
+  //       "Webhook secret không hợp lệ",
+  //       401,
+  //       "INVALID_WEBHOOK_SECRET",
+  //     );
+  //   }
 
-    const input = vietqrWebhookSchema.parse(req.body);
-    const result = await posService.handleVietqrWebhook(input, req.ip);
+  //   const input = vietqrWebhookSchema.parse(req.body);
+  //   const result = await posService.handleVietqrWebhook(input, req.ip);
 
-    res.json({
-      success: true,
-      message: result.alreadyPaid
-        ? "Đơn hàng đã được xác nhận thanh toán trước đó"
-        : "Xác nhận thanh toán VietQR thành công",
-      data: result,
-    });
-  }),
+  //   res.json({
+  //     success: true,
+  //     message: result.alreadyPaid
+  //       ? "Đơn hàng đã được xác nhận thanh toán trước đó"
+  //       : "Xác nhận thanh toán VietQR thành công",
+  //     data: result,
+  //   });
+  // }),
 
   listOrders: asyncHandler(async (req: Request, res: Response) => {
     const branchId =

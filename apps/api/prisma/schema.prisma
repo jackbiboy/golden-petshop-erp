@@ -53,6 +53,7 @@ model Branch {
   spaAppointments SpaAppointment[]
   hotelRooms      HotelRoom[]
   hotelBookings   HotelBooking[]
+  stocktakes      Stocktake[]
 }
 
 model User {
@@ -74,6 +75,7 @@ model User {
   spaAppointments   SpaAppointment[] @relation("GroomerAppointments")
   hotelBookings     HotelBooking[]   @relation("HotelStaffBookings")
   hotelCareLogs     HotelCareLog[]
+  stocktakes        Stocktake[]
 }
 
 model Product {
@@ -87,10 +89,12 @@ model Product {
   costPrice      Decimal        @db.Decimal(12, 2)
   sellPrice      Decimal        @db.Decimal(12, 2)
   parentId       String?
-  conversionRate Int            @default(1)
+  conversionRate Int             @default(1)
+  minStock       Int             @default(5)
   batches        ProductBatch[]
   orderItems     OrderItem[]
-  createdAt      DateTime       @default(now())
+  stocktakeItems StocktakeItem[]
+  createdAt      DateTime        @default(now())
 }
 
 model ProductBatch {
@@ -99,8 +103,9 @@ model ProductBatch {
   product     Product           @relation(fields: [productId], references: [id])
   batchCode   String            @unique
   expiryDate  DateTime?
-  inventories BranchInventory[]
-  createdAt   DateTime          @default(now())
+  inventories    BranchInventory[]
+  stocktakeItems StocktakeItem[]
+  createdAt      DateTime          @default(now())
 }
 
 model BranchInventory {
@@ -157,6 +162,9 @@ model Order {
   customerId       String?
   customer         Customer?       @relation(fields: [customerId], references: [id])
   totalAmount      Decimal         @db.Decimal(12, 2)
+  discountAmount   Decimal         @default(0) @db.Decimal(12, 2)
+  pointsUsed       Int             @default(0)
+  pointsEarned     Int             @default(0)
   shippingFee      Decimal         @default(0) @db.Decimal(12, 2)
   shippingProvider String?
   paymentMethod    PaymentMethod
@@ -302,7 +310,7 @@ model SpaAppointment {
   service  SpaService @relation(fields: [serviceId], references: [id])
   groomer  User?      @relation("GroomerAppointments", fields: [groomerId], references: [id])
   order    Order?     @relation(fields: [orderId], references: [id])
-
+  
   @@index([branchId, scheduledAt])
   @@index([status])
 }
@@ -375,4 +383,38 @@ model HotelCareLog {
   staff   User         @relation(fields: [staffId], references: [id])
 
   @@index([bookingId, loggedAt])
+}
+// ==========================================
+// PHASE 2: KIỂM KHO & ĐIỀU CHỈNH TỒN KHO
+// ==========================================
+
+model Stocktake {
+  id        String          @id @default(uuid())
+  code      String          @unique
+  branchId  String
+  branch    Branch          @relation(fields: [branchId], references: [id])
+  staffId   String
+  staff     User            @relation(fields: [staffId], references: [id])
+  note      String
+  items     StocktakeItem[]
+  createdAt DateTime        @default(now())
+
+  @@index([branchId, createdAt])
+}
+
+model StocktakeItem {
+  id          String       @id @default(uuid())
+  stocktakeId String
+  stocktake   Stocktake    @relation(fields: [stocktakeId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product      @relation(fields: [productId], references: [id])
+  batchId     String
+  batch       ProductBatch @relation(fields: [batchId], references: [id])
+  systemQty   Int
+  actualQty   Int
+  diffQty     Int
+  reason      String
+
+  @@index([stocktakeId])
+  @@index([batchId])
 }

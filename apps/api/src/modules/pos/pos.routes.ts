@@ -5,6 +5,7 @@ import { prisma } from "../../config/prisma";
 import { getWebhookSecret, isProd } from "../../config/security";
 import { requireAuth } from "../../middlewares/auth.middleware";
 import { requireRoles } from "../../middlewares/rbac.middleware";
+import { calculateEarnedPoints } from "../../utils/loyalty";
 import { emitBranchSocket } from "../../utils/service-helpers";
 import { posController } from "./pos.controller";
 
@@ -14,6 +15,7 @@ const vietQrWebhookSchema = z.object({
   orderId: z.string().min(1).optional(),
   orderCode: z.string().min(1).optional(),
   amount: z.coerce.number().positive(),
+  transactionId: z.string().optional(),
   transactionRef: z.string().optional(),
 });
 
@@ -21,7 +23,7 @@ function isValidWebhookSecret(req: Request): boolean {
   const expected = getWebhookSecret();
 
   if (!expected) {
-    if (isProd) return false; // Production bắt buộc phải có secret (fail-closed)
+    if (isProd) return false;
     console.warn(
       "[WARN] VIETQR_WEBHOOK_SECRET chưa cấu hình — đang cho phép bypass ở môi trường dev.",
     );
@@ -39,7 +41,6 @@ function isValidWebhookSecret(req: Request): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-// Webhook từ ngân hàng / giả lập VietQR (xác thực qua x-webhook-secret, không dùng Cookie)
 router.post("/vietqr-webhook", async (req, res, next) => {
   try {
     if (!isValidWebhookSecret(req)) {
@@ -58,7 +59,8 @@ router.post("/vietqr-webhook", async (req, res, next) => {
       });
     }
 
-    const { orderId, orderCode, amount } = parsed.data;
+    const { orderId, orderCode, amount, transactionId, transactionRef } =
+      parsed.data;
     if (!orderId && !orderCode) {
       return res.status(400).json({
         success: false,
@@ -78,7 +80,6 @@ router.post("/vietqr-webhook", async (req, res, next) => {
         return { kind: "NOT_FOUND" as const };
       }
 
-      // Chống xử lý trùng khi webhook retry (Idempotency)
       if (order.paymentStatus === "PAID") {
         return {
           kind: "ALREADY_PAID" as const,
@@ -95,28 +96,45 @@ router.post("/vietqr-webhook", async (req, res, next) => {
         return { kind: "UNDERPAID" as const, orderTotal };
       }
 
-      // 1. Cập nhật trạng thái Order
-      const updatedOrder = await tx.order.update({
-        where: { id: order.id },
+      const pointsEarned =
+        order.customerId && orderTotal > 0
+          ? calculateEarnedPoints(orderTotal)
+          : 0;
+
+      // Atomic transition PENDING -> PAID chống race condition webhook retry đồng thời
+      const transitioned = await tx.order.updateMany({
+        where: {
+          id: order.id,
+          paymentStatus: "PENDING",
+        },
         data: {
           paymentStatus: "PAID",
           paymentMethod: "VIETQR",
+          pointsEarned,
         },
       });
 
-      // 2. Cộng điểm khách hàng (chỉ chạy đúng 1 lần vì đã chặn ALREADY_PAID ở trên)
-      let pointsEarned = 0;
-      if (order.customerId && orderTotal > 0) {
-        pointsEarned = Math.floor(orderTotal / 10000);
-        if (pointsEarned > 0) {
-          await tx.customer.update({
-            where: { id: order.customerId },
-            data: { points: { increment: pointsEarned } },
-          });
-        }
+      if (transitioned.count === 0) {
+        return {
+          kind: "ALREADY_PAID" as const,
+          order,
+        };
       }
 
-      // 3. Đồng bộ trạng thái dịch vụ Spa / Hotel
+      const updatedOrder = {
+        ...order,
+        paymentStatus: "PAID" as const,
+        paymentMethod: "VIETQR" as const,
+        pointsEarned,
+      };
+
+      if (order.customerId && pointsEarned > 0) {
+        await tx.customer.update({
+          where: { id: order.customerId },
+          data: { points: { increment: pointsEarned } },
+        });
+      }
+
       let updatedSpaId: string | null = null;
       let updatedHotelId: string | null = null;
 
@@ -176,7 +194,6 @@ router.post("/vietqr-webhook", async (req, res, next) => {
       });
     }
 
-    // 4. Bắn Socket sau khi DB đã commit
     emitBranchSocket(req, result.branchCode, "pos:payment_success", {
       orderId: result.order.id,
       orderCode: result.order.orderCode,
@@ -185,7 +202,7 @@ router.post("/vietqr-webhook", async (req, res, next) => {
       paymentStatus: "PAID",
       orderType: result.order.orderType,
       transactionId:
-        parsed.data.transactionRef || `VIETQR-${result.order.orderCode}`,
+        transactionId || transactionRef || `VIETQR-${result.order.orderCode}`,
       paidAt: new Date().toISOString(),
     });
 
@@ -217,7 +234,6 @@ router.post("/vietqr-webhook", async (req, res, next) => {
   }
 });
 
-// Các API POS của nhân viên phải đăng nhập
 router.use(requireAuth);
 
 router.get("/orders", posController.listOrders);

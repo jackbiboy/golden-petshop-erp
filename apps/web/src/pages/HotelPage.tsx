@@ -131,6 +131,7 @@ export default function HotelPage() {
     useState<HotelBookingItem | null>(null);
   const [checkoutExtraFee, setCheckoutExtraFee] = useState("0");
   const [checkoutMethod, setCheckoutMethod] = useState<PaymentMethod>("CASH");
+  const [checkoutPointsToUse, setCheckoutPointsToUse] = useState("0");
   const [checkoutQr, setCheckoutQr] = useState<{
     qrUrl: string;
     amountToPay: number;
@@ -185,7 +186,6 @@ export default function HotelPage() {
     };
   }, [socket, loadOverview]);
 
-  // Kiểm tra phòng trống (Còn chỗ?)
   useEffect(() => {
     if (!openCreate || !formBranchId || !checkInDate || !expectedCheckOutDate)
       return;
@@ -334,6 +334,42 @@ export default function HotelPage() {
     }
   };
 
+  const hotelEstimatedNights = checkoutBooking
+    ? Math.max(
+        1,
+        Math.ceil(
+          Math.max(
+            1,
+            Date.now() - new Date(checkoutBooking.checkInDate).getTime(),
+          ) /
+            (1000 * 60 * 60 * 24),
+        ),
+      )
+    : 1;
+  const hotelBaseRemaining = checkoutBooking
+    ? Math.max(
+        0,
+        hotelEstimatedNights * checkoutBooking.pricePerNightSnapshot +
+          (Number(checkoutExtraFee) || 0) -
+          (checkoutBooking.depositPaid ? checkoutBooking.depositAmount : 0),
+      )
+    : 0;
+  const hotelMaxPoints = checkoutBooking
+    ? Math.min(
+        checkoutBooking.customer.points ?? 0,
+        Math.floor(hotelBaseRemaining / 1000),
+      )
+    : 0;
+  const hotelPointsNum = Math.min(
+    hotelMaxPoints,
+    Math.max(0, Math.floor(Number(checkoutPointsToUse) || 0)),
+  );
+  const hotelLoyaltyDiscount = hotelPointsNum * 1000;
+  const hotelFinalToPay = Math.max(
+    0,
+    hotelBaseRemaining - hotelLoyaltyDiscount,
+  );
+
   const handleCheckoutSubmit = async () => {
     if (!checkoutBooking) return;
     setSubmitting(true);
@@ -343,6 +379,7 @@ export default function HotelPage() {
         {
           paymentMethod: checkoutMethod,
           extraFee: Number(checkoutExtraFee) || 0,
+          pointsToUse: hotelPointsNum,
         },
       );
       const data = unwrap<{
@@ -365,8 +402,8 @@ export default function HotelPage() {
         setCheckoutBooking(null);
       }
       await loadOverview();
-    } catch {
-      notify("err", "Lỗi Check-out.");
+    } catch (err: any) {
+      notify("err", err?.response?.data?.message || "Lỗi Check-out.");
     } finally {
       setSubmitting(false);
     }
@@ -668,7 +705,6 @@ export default function HotelPage() {
                 )}
               </div>
 
-              {/* Action Buttons */}
               <div className="flex flex-wrap gap-2 pt-1">
                 {!booking && (
                   <button
@@ -742,6 +778,7 @@ export default function HotelPage() {
                         setCheckoutBooking(booking);
                         setCheckoutExtraFee(String(booking.extraFee));
                         setCheckoutMethod("CASH");
+                        setCheckoutPointsToUse("0");
                         setCheckoutQr(null);
                       }}
                       className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-xl bg-[#D98218] hover:bg-[#B86B11] text-white text-xs font-semibold cursor-pointer"
@@ -831,7 +868,6 @@ export default function HotelPage() {
                 </div>
               </div>
 
-              {/* Chọn phòng từ kết quả Check còn chỗ */}
               <div>
                 <label className="block text-xs font-semibold mb-1">
                   3. Chọn Phòng trống (Còn chỗ?)
@@ -1159,6 +1195,48 @@ export default function HotelPage() {
                     <option value="BANK_TRANSFER">Chuyển khoản</option>
                     <option value="MPOS">Quẹt thẻ MPOS</option>
                   </select>
+                </div>
+
+                {(checkoutBooking.customer.points ?? 0) > 0 && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-[#B86B11]">
+                        Đổi điểm Loyalty (Có: {checkoutBooking.customer.points}
+                        đ)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCheckoutPointsToUse(String(hotelMaxPoints))
+                        }
+                        className="font-bold text-[#D98218] underline cursor-pointer"
+                      >
+                        Dùng tối đa ({hotelMaxPoints})
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={hotelMaxPoints}
+                        value={checkoutPointsToUse}
+                        onChange={(e) => setCheckoutPointsToUse(e.target.value)}
+                        className="flex-1 px-3 py-1.5 rounded-lg border border-amber-300 bg-white font-bold tabular-nums"
+                      />
+                      <span className="font-bold text-[#14532D] shrink-0">
+                        -{formatVnd(hotelLoyaltyDiscount)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="p-3 rounded-xl bg-[#14532D]/10 border border-[#14532D]/20 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-[#14532D]">
+                    Tạm tính cần thu ({hotelEstimatedNights} đêm):
+                  </span>
+                  <span className="text-base font-bold text-[#14532D]">
+                    {formatVnd(hotelFinalToPay)}
+                  </span>
                 </div>
 
                 <button

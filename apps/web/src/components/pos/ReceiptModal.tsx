@@ -91,6 +91,18 @@ export function ReceiptModal({
           </div>
 
           <div className="space-y-1 text-[11px]">
+            {(order.discountAmount ?? 0) > 0 && (
+              <div className="flex justify-between text-emerald-700 font-semibold">
+                <span>
+                  Đổi điểm Loyalty
+                  {(order.pointsUsed ?? 0) > 0
+                    ? ` (-${order.pointsUsed}đ)`
+                    : ""}
+                  :
+                </span>
+                <span>-{formatVnd(order.discountAmount)}</span>
+              </div>
+            )}
             {order.shippingFee > 0 && (
               <div className="flex justify-between">
                 <span>Phí giao hàng:</span>
@@ -112,6 +124,12 @@ export function ReceiptModal({
                   <span>{formatVnd(changeAmount)}</span>
                 </div>
               </>
+            )}
+            {(order.pointsEarned ?? 0) > 0 && (
+              <div className="flex justify-between text-gray-700 pt-0.5">
+                <span>Điểm tích lũy mới:</span>
+                <span className="font-bold">+{order.pointsEarned} điểm</span>
+              </div>
             )}
           </div>
 
