@@ -57,7 +57,7 @@ export async function getHotelRoomsOverview(req: Request, res: Response) {
             },
             include: {
               customer: {
-                select: { id: true, name: true, phone: true, gender: true },
+                select: { id: true, name: true, phone: true, gender: true, points: true },
               },
               pet: {
                 select: {
@@ -290,7 +290,7 @@ export async function getHotelBookings(req: Request, res: Response) {
         branch: { select: { id: true, code: true, name: true } },
         room: true,
         customer: {
-          select: { id: true, name: true, phone: true, gender: true },
+          select: { id: true, name: true, phone: true, gender: true, points: true },
         },
         pet: {
           select: {
@@ -431,7 +431,7 @@ export async function createHotelBooking(req: Request, res: Response) {
         include: {
           room: true,
           customer: {
-            select: { id: true, name: true, phone: true, gender: true },
+            select: { id: true, name: true, phone: true, gender: true, points: true },
           },
           pet: {
             select: {

@@ -1201,32 +1201,42 @@ export default function HotelPage() {
                   <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-[#B86B11]">
-                        Đổi điểm Loyalty (Có: {checkoutBooking.customer.points}
-                        đ)
+                        Đổi điểm Loyalty (Có:{" "}
+                        {checkoutBooking.customer.points ?? 0} điểm)
                       </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCheckoutPointsToUse(String(hotelMaxPoints))
-                        }
-                        className="font-bold text-[#D98218] underline cursor-pointer"
-                      >
-                        Dùng tối đa ({hotelMaxPoints})
-                      </button>
+                      {hotelMaxPoints > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCheckoutPointsToUse(String(hotelMaxPoints))
+                          }
+                          className="font-bold text-[#D98218] underline cursor-pointer"
+                        >
+                          Dùng tối đa ({hotelMaxPoints})
+                        </button>
+                      )}
                     </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        min={0}
-                        max={hotelMaxPoints}
-                        value={checkoutPointsToUse}
-                        onChange={(e) => setCheckoutPointsToUse(e.target.value)}
-                        className="flex-1 px-3 py-1.5 rounded-lg border border-amber-300 bg-white font-bold tabular-nums"
-                      />
-                      <span className="font-bold text-[#14532D] shrink-0">
-                        -{formatVnd(hotelLoyaltyDiscount)}
-                      </span>
-                    </div>
+                    {(checkoutBooking.customer.points ?? 0) > 0 ? (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          max={hotelMaxPoints}
+                          value={checkoutPointsToUse}
+                          onChange={(e) =>
+                            setCheckoutPointsToUse(e.target.value)
+                          }
+                          className="flex-1 px-3 py-1.5 rounded-lg border border-amber-300 bg-white font-bold tabular-nums"
+                        />
+                        <span className="font-bold text-[#14532D] shrink-0">
+                          -{formatVnd(hotelLoyaltyDiscount)}
+                        </span>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-[#7A6A58]">
+                        Khách chưa có điểm tích lũy khả dụng (1 điểm = 1.000đ).
+                      </p>
+                    )}
                   </div>
                 )}
 

@@ -212,7 +212,7 @@ export async function getSpaAppointments(req: Request, res: Response) {
       include: {
         branch: { select: { id: true, code: true, name: true } },
         customer: {
-          select: { id: true, name: true, phone: true, gender: true },
+          select: { id: true, name: true, phone: true, gender: true, points: true },
         },
         pet: {
           select: {
@@ -359,7 +359,7 @@ export async function createSpaAppointment(req: Request, res: Response) {
         include: {
           branch: { select: { id: true, code: true, name: true } },
           customer: {
-            select: { id: true, name: true, phone: true, gender: true },
+            select: { id: true, name: true, phone: true, gender: true, points: true },
           },
           pet: {
             select: {
@@ -470,7 +470,7 @@ export async function updateSpaAppointmentStatus(req: Request, res: Response) {
       include: {
         branch: { select: { id: true, code: true, name: true } },
         customer: {
-          select: { id: true, name: true, phone: true, gender: true },
+          select: { id: true, name: true, phone: true, gender: true, points: true },
         },
         pet: {
           select: {
@@ -605,7 +605,7 @@ export async function confirmSpaDeposit(req: Request, res: Response) {
       include: {
         branch: { select: { id: true, code: true, name: true } },
         customer: {
-          select: { id: true, name: true, phone: true, gender: true },
+          select: { id: true, name: true, phone: true, gender: true, points: true },
         },
         pet: {
           select: {
