@@ -101,7 +101,6 @@ router.post("/vietqr-webhook", async (req, res, next) => {
         data: {
           paymentStatus: "PAID",
           paymentMethod: "VIETQR",
-          paidAt: new Date(),
         },
       });
 
@@ -178,20 +177,26 @@ router.post("/vietqr-webhook", async (req, res, next) => {
     }
 
     // 4. Bắn Socket sau khi DB đã commit
-    const io = req.app.get("io");
-    emitBranchSocket(io, result.branchCode, "pos:order-paid", {
+    emitBranchSocket(req, result.branchCode, "pos:payment_success", {
       orderId: result.order.id,
+      orderCode: result.order.orderCode,
+      branchCode: result.branchCode,
+      totalAmount: Number(result.order.totalAmount),
+      paymentStatus: "PAID",
       orderType: result.order.orderType,
+      transactionId:
+        parsed.data.transactionRef || `VIETQR-${result.order.orderCode}`,
+      paidAt: new Date().toISOString(),
     });
 
     if (result.order.orderType === "SPA") {
-      emitBranchSocket(io, result.branchCode, "spa:updated", {
+      emitBranchSocket(req, result.branchCode, "spa:updated", {
         appointmentId: result.updatedSpaId,
         orderId: result.order.id,
         status: "PAID",
       });
     } else if (result.order.orderType === "HOTEL") {
-      emitBranchSocket(io, result.branchCode, "hotel:updated", {
+      emitBranchSocket(req, result.branchCode, "hotel:updated", {
         bookingId: result.updatedHotelId,
         orderId: result.order.id,
         paymentStatus: "PAID",

@@ -6,8 +6,9 @@ import { initSocket } from "./socket";
 
 const server = http.createServer(app);
 
-// Khởi tạo Socket.io gắn vào HTTP Server
-initSocket(server);
+// Khởi tạo Socket.io gắn vào HTTP Server và lưu vào app cho các route sử dụng
+const io = initSocket(server);
+app.set("io", io);
 
 server.listen(env.PORT, () => {
   console.log("==============================================");
