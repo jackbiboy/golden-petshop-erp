@@ -18,20 +18,65 @@ import { useToast } from "@/components/ui/Toast";
 import type { AuditLogListResponse, AuditLogRecord } from "@/types";
 
 const ACTION_BADGE_MAP: Record<string, { label: string; className: string }> = {
+  // Nhóm Bán hàng & Thanh toán POS
   CREATE_ORDER: {
     label: "Bán hàng POS",
     className: "bg-sage-50 text-sage-700 border-sage-600/20",
   },
   SPA_CHECKOUT_POS: {
-    label: "Checkout Spa",
+    label: "Thanh toán Spa (POS)",
+    className: "bg-sage-50 text-sage-700 border-sage-600/20",
+  },
+  SPA_PAYMENT_CONFIRMED: {
+    label: "Xác nhận thu tiền Spa",
     className: "bg-sage-50 text-sage-700 border-sage-600/20",
   },
   HOTEL_CHECK_OUT_POS: {
-    label: "Checkout Hotel",
+    label: "Thanh toán Hotel (POS)",
     className: "bg-sage-50 text-sage-700 border-sage-600/20",
   },
+  HOTEL_PAYMENT_CONFIRMED: {
+    label: "Xác nhận thu tiền Hotel",
+    className: "bg-sage-50 text-sage-700 border-sage-600/20",
+  },
+
+  // Nhóm Dịch vụ Spa, Pet Hotel & CRM
+  SPA_BOOKING_CREATED: {
+    label: "Đặt lịch Spa",
+    className: "bg-cream-100 text-espresso-700 border-cream-200",
+  },
+  SPA_DEPOSIT_QR_CREATED: {
+    label: "Tạo QR cọc Spa",
+    className: "bg-cream-100 text-espresso-700 border-cream-200",
+  },
+  SPA_DEPOSIT_CONFIRMED: {
+    label: "Xác nhận cọc Spa",
+    className: "bg-sage-50 text-sage-700 border-sage-600/20",
+  },
+  HOTEL_CHECK_IN_CREATED: {
+    label: "Check-in Pet Hotel",
+    className: "bg-cream-100 text-espresso-700 border-cream-200",
+  },
+  HOTEL_DEPOSIT_QR_CREATED: {
+    label: "Tạo QR cọc Hotel",
+    className: "bg-cream-100 text-espresso-700 border-cream-200",
+  },
+  HOTEL_DEPOSIT_CONFIRMED: {
+    label: "Xác nhận cọc Hotel",
+    className: "bg-sage-50 text-sage-700 border-sage-600/20",
+  },
+  CREATE_DEPOSIT_QR: {
+    label: "Tạo QR cọc dịch vụ",
+    className: "bg-cream-100 text-espresso-700 border-cream-200",
+  },
+  PET_RENAMED: {
+    label: "Đổi tên thú cưng",
+    className: "bg-cream-100 text-espresso-700 border-cream-200",
+  },
+
+  // Nhóm Kho & Sản phẩm
   STOCK_IN: {
-    label: "Nhập kho Lô",
+    label: "Nhập kho theo Lô",
     className: "bg-amber-100 text-amber-800 border-amber-300",
   },
   CREATE_PRODUCT: {
@@ -42,21 +87,23 @@ const ACTION_BADGE_MAP: Record<string, { label: string; className: string }> = {
     label: "Cập nhật SKU",
     className: "bg-amber-50 text-amber-700 border-amber-200",
   },
+  BREAK_BULK: {
+    label: "Xả bao chiết lẻ",
+    className: "bg-cream-200 text-espresso-800 border-cream-300",
+  },
+
+  // Nhóm Kiểm soát, Hoàn trả & Bảo mật
   ORDER_RETURN: {
-    label: "Đổi / Trả POS",
+    label: "Đổi / Trả hàng POS",
     className: "bg-terracotta-50 text-terracotta-700 border-terracotta-600/25",
   },
   STOCKTAKE_ADJUSTMENT: {
     label: "Kiểm kho điều chỉnh",
     className: "bg-terracotta-50 text-terracotta-700 border-terracotta-600/25",
   },
-  BREAK_BULK: {
-    label: "Xả bao chiết lẻ",
-    className: "bg-cream-200 text-espresso-800 border-cream-300",
-  },
-  PET_RENAMED: {
-    label: "Đổi tên thú cưng",
-    className: "bg-cream-100 text-espresso-700 border-cream-200",
+  RESET_ATTENDANCE_DEVICE: {
+    label: "Reset thiết bị chấm công",
+    className: "bg-terracotta-50 text-terracotta-700 border-terracotta-600/25",
   },
 };
 
@@ -67,11 +114,19 @@ function summarizeDetails(details: Record<string, unknown> | null): string {
   if (typeof details.code === "string") parts.push(`Mã: ${details.code}`);
   if (typeof details.orderCode === "string")
     parts.push(`Đơn: ${details.orderCode}`);
+  if (typeof details.bookingCode === "string")
+    parts.push(`Booking: ${details.bookingCode}`);
+  if (typeof details.appointmentCode === "string")
+    parts.push(`Lịch Spa: ${details.appointmentCode}`);
   if (typeof details.sku === "string") parts.push(`SKU: ${details.sku}`);
   if (typeof details.branchCode === "string")
     parts.push(`CN: ${details.branchCode}`);
   if (typeof details.totalAmount === "number")
     parts.push(`Tổng: ${formatVnd(details.totalAmount)}`);
+  if (typeof details.amount === "number")
+    parts.push(`Số tiền: ${formatVnd(details.amount)}`);
+  if (typeof details.depositAmount === "number" && details.depositAmount > 0)
+    parts.push(`Cọc: ${formatVnd(details.depositAmount)}`);
   if (typeof details.totalCost === "number")
     parts.push(`Tiền nhập: ${formatVnd(details.totalCost)}`);
   if (typeof details.refundAmount === "number")
@@ -179,6 +234,13 @@ export function AuditLogsPage() {
     );
   }
 
+  const actionOptions = Array.from(
+    new Set([
+      ...Object.keys(ACTION_BADGE_MAP),
+      ...(data?.filters.actions ?? []),
+    ]),
+  ).sort();
+
   return (
     <div className="space-y-4">
       {/* Header & Bộ lọc */}
@@ -245,7 +307,7 @@ export function AuditLogsPage() {
             className="px-3 py-2 rounded-xl bg-cream-50 border border-cream-200 focus:outline-none focus:border-amber-500"
           >
             <option value="">Tất cả hành động</option>
-            {(data?.filters.actions ?? []).map((act) => (
+            {actionOptions.map((act) => (
               <option key={act} value={act}>
                 {ACTION_BADGE_MAP[act]?.label
                   ? `${ACTION_BADGE_MAP[act].label} (${act})`
@@ -336,7 +398,8 @@ export function AuditLogsPage() {
               </thead>
               <tbody className="divide-y divide-cream-100">
                 {data.items.map((log) => {
-                  const meta = ACTION_BADGE_MAP[log.action] ?? {
+                  const mapped = ACTION_BADGE_MAP[log.action];
+                  const meta = mapped ?? {
                     label: log.action,
                     className:
                       "bg-cream-100 text-espresso-700 border-cream-200",
@@ -361,9 +424,11 @@ export function AuditLogsPage() {
                         >
                           {meta.label}
                         </span>
-                        <p className="font-mono text-[10px] text-espresso-400 mt-0.5">
-                          {log.action}
-                        </p>
+                        {mapped && (
+                          <p className="font-mono text-[10px] text-espresso-400 mt-0.5">
+                            {log.action}
+                          </p>
+                        )}
                       </td>
                       <td className="py-3 px-3 font-mono text-espresso-700 whitespace-nowrap">
                         {log.entity}
@@ -433,7 +498,9 @@ export function AuditLogsPage() {
             <div className="px-6 py-4 border-b border-cream-200 flex items-center justify-between bg-cream-50">
               <div>
                 <h3 className="text-sm font-bold text-espresso-900">
-                  Chi tiết AuditLog • {selectedLog.action}
+                  Chi tiết AuditLog •{" "}
+                  {ACTION_BADGE_MAP[selectedLog.action]?.label ??
+                    selectedLog.action}
                 </h3>
                 <p className="text-xs text-espresso-500">
                   {selectedLog.user.fullName} (@{selectedLog.user.username}) •{" "}
