@@ -5,6 +5,10 @@ export interface DashboardResponse {
   filter: { from: string; to: string; branchId: string };
   summary: {
     totalRevenue: number;
+    grossOrderRevenue?: number;
+    totalDiscount?: number;
+    totalRefunds?: number;
+    totalReturnsCount?: number;
     totalOrders: number;
     averageOrderValue: number;
     totalCost?: number;

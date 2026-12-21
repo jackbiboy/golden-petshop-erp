@@ -1,11 +1,16 @@
 import type { Role } from "@prisma/client";
+import bcrypt from "bcryptjs";
 import { prisma } from "../../config/prisma";
 import { AppError } from "../../utils/appError";
 import {
   calculateEarnedPoints,
   redeemCustomerPointsAtomic,
 } from "../../utils/loyalty";
-import type { CreateOrderInput } from "./pos.schema";
+import type {
+  CreateOrderInput,
+  CreateOrderReturnInput,
+  ListOrderReturnsQuery,
+} from "./pos.schema";
 
 interface PosAuthContext {
   userId: string;
@@ -19,6 +24,13 @@ const generateOrderCode = (branchCode: string): string => {
   const ymd = now.toISOString().slice(0, 10).replace(/-/g, "");
   const random = Math.random().toString(36).substring(2, 6).toUpperCase();
   return `POS-${branchCode}-${ymd}-${random}`;
+};
+
+const generateReturnCode = (branchCode: string): string => {
+  const now = new Date();
+  const ymd = now.toISOString().slice(0, 10).replace(/-/g, "");
+  const random = Math.random().toString(36).substring(2, 6).toUpperCase();
+  return `TH-${branchCode}-${ymd}-${random}`;
 };
 
 const buildVietQrUrl = (orderCode: string, amount: number): string => {
@@ -35,7 +47,7 @@ const buildVietQrUrl = (orderCode: string, amount: number): string => {
 
 export const posService = {
   /**
-   * Tạo đơn hàng POS: Tính giá server-side + Trừ kho FEFO + Đổi điểm Loyalty atomic + AuditLog
+   * Tạo đơn hàng POS: Tính giá server-side + Snapshot costPrice + Trừ kho FEFO + Đổi điểm Loyalty atomic + AuditLog
    */
   async createOrder(input: CreateOrderInput, auth: PosAuthContext) {
     const targetBranchId =
@@ -90,6 +102,7 @@ export const posService = {
           sku: true,
           name: true,
           unit: true,
+          costPrice: true,
           sellPrice: true,
         },
       });
@@ -108,6 +121,7 @@ export const posService = {
         productId: string;
         quantity: number;
         unitPrice: number;
+        costPrice: number;
       }> = [];
       const batchDeductions: Array<{
         productId: string;
@@ -120,12 +134,14 @@ export const posService = {
       for (const [productId, qtyNeeded] of mergedItemsMap.entries()) {
         const product = productMap.get(productId)!;
         const unitPrice = Number(product.sellPrice);
+        const unitCost = Number(product.costPrice ?? 0);
         subtotal += unitPrice * qtyNeeded;
 
         orderItemsData.push({
           productId,
           quantity: qtyNeeded,
           unitPrice,
+          costPrice: unitCost,
         });
 
         const inventories = await tx.branchInventory.findMany({
@@ -188,7 +204,6 @@ export const posService = {
         }
       }
 
-      // Quy đổi điểm Loyalty (atomic chống âm điểm) — chỉ trừ trên tiền hàng (subtotal)
       const { pointsUsed, discountAmount } = await redeemCustomerPointsAtomic(
         tx,
         {
@@ -317,6 +332,707 @@ export const posService = {
       discountAmount: Number(o.discountAmount),
       shippingFee: Number(o.shippingFee),
       items: o.items.map((i) => ({ ...i, unitPrice: Number(i.unitPrice) })),
+    }));
+  },
+
+  /**
+   * Tra cứu hóa đơn gốc để Đổi / Trả hàng (F8)
+   */
+  async lookupOrderForReturn(orderCodeRaw: string, auth: PosAuthContext) {
+    const orderCode = orderCodeRaw.trim();
+    const order = await prisma.order.findFirst({
+      where: {
+        orderCode: { equals: orderCode, mode: "insensitive" },
+      },
+      include: {
+        branch: { select: { id: true, code: true, name: true } },
+        staff: { select: { id: true, fullName: true } },
+        customer: {
+          select: { id: true, name: true, phone: true, points: true },
+        },
+        items: {
+          include: {
+            product: {
+              select: { id: true, sku: true, name: true, unit: true },
+            },
+          },
+        },
+        returns: {
+          include: {
+            items: true,
+          },
+          orderBy: { createdAt: "desc" },
+        },
+      },
+    });
+
+    if (!order) {
+      throw new AppError(
+        `Không tìm thấy hóa đơn "${orderCode}"`,
+        404,
+        "ORDER_NOT_FOUND",
+      );
+    }
+
+    if (
+      auth.role !== "ADMIN" &&
+      auth.role !== "ACCOUNTANT" &&
+      auth.userBranchId &&
+      order.branchId !== auth.userBranchId
+    ) {
+      throw new AppError(
+        `Hóa đơn ${order.orderCode} thuộc chi nhánh ${order.branch.code}, bạn không có quyền đổi/trả khác chi nhánh`,
+        403,
+        "CROSS_BRANCH_FORBIDDEN",
+      );
+    }
+
+    if (order.orderType !== "RETAIL") {
+      throw new AppError(
+        `Đơn ${order.orderCode} là hóa đơn dịch vụ (${order.orderType}), không áp dụng hoàn trả hàng hóa`,
+        400,
+        "INVALID_ORDER_TYPE_FOR_RETURN",
+      );
+    }
+
+    if (order.paymentStatus !== "PAID") {
+      throw new AppError(
+        `Đơn ${order.orderCode} đang ở trạng thái ${order.paymentStatus}, chỉ được đổi/trả đơn đã thanh toán (PAID)`,
+        400,
+        "ORDER_NOT_PAID",
+      );
+    }
+
+    const returnedQtyByProduct = new Map<string, number>();
+    let alreadyDiscountAllocated = 0;
+    let alreadyRefundedAmount = 0;
+    let alreadyPointsRefunded = 0;
+    let alreadyPointsDeducted = 0;
+
+    for (const ret of order.returns) {
+      alreadyDiscountAllocated += Number(ret.discountAllocated);
+      alreadyRefundedAmount += Number(ret.refundAmount);
+      alreadyPointsRefunded += ret.pointsRefunded;
+      alreadyPointsDeducted += ret.pointsDeducted;
+
+      for (const retItem of ret.items) {
+        returnedQtyByProduct.set(
+          retItem.productId,
+          (returnedQtyByProduct.get(retItem.productId) ?? 0) + retItem.quantity,
+        );
+      }
+    }
+
+    // Đọc AuditLog lúc tạo đơn để gợi ý đúng lô đã xuất FEFO
+    const createAudit = await prisma.auditLog.findFirst({
+      where: {
+        action: "CREATE_ORDER",
+        entity: "Order",
+        details: {
+          path: ["orderCode"],
+          equals: order.orderCode,
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    const batchDeductions = Array.isArray(
+      (createAudit?.details as { batchDeductions?: unknown[] } | null)
+        ?.batchDeductions,
+    )
+      ? ((
+          createAudit!.details as {
+            batchDeductions: Array<{
+              productId: string;
+              batchCode: string;
+            }>;
+          }
+        ).batchDeductions ?? [])
+      : [];
+
+    const productIds = order.items.map((i) => i.productId);
+    const batches = await prisma.productBatch.findMany({
+      where: { productId: { in: productIds } },
+      include: {
+        inventories: {
+          where: { branchId: order.branchId },
+          select: { quantity: true },
+        },
+      },
+      orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
+    });
+
+    const batchesByProduct = new Map<
+      string,
+      Array<{
+        batchId: string;
+        batchCode: string;
+        expiryDate: Date | null;
+        currentBranchQty: number;
+        wasDeductedInOrder: boolean;
+      }>
+    >();
+
+    for (const b of batches) {
+      const wasDeducted = batchDeductions.some(
+        (d) => d.productId === b.productId && d.batchCode === b.batchCode,
+      );
+      const list = batchesByProduct.get(b.productId) ?? [];
+      list.push({
+        batchId: b.id,
+        batchCode: b.batchCode,
+        expiryDate: b.expiryDate,
+        currentBranchQty: b.inventories[0]?.quantity ?? 0,
+        wasDeductedInOrder: wasDeducted,
+      });
+      batchesByProduct.set(b.productId, list);
+    }
+
+    const subtotal = order.items.reduce(
+      (sum, item) => sum + Number(item.unitPrice) * item.quantity,
+      0,
+    );
+
+    const items = order.items.map((item) => {
+      const returnedQty = returnedQtyByProduct.get(item.productId) ?? 0;
+      const returnableQty = Math.max(0, item.quantity - returnedQty);
+      const availableBatches = (
+        batchesByProduct.get(item.productId) ?? []
+      ).sort(
+        (a, b) => Number(b.wasDeductedInOrder) - Number(a.wasDeductedInOrder),
+      );
+
+      return {
+        orderItemId: item.id,
+        productId: item.productId,
+        sku: item.product.sku,
+        name: item.product.name,
+        unit: item.product.unit,
+        purchasedQty: item.quantity,
+        returnedQty,
+        returnableQty,
+        unitPrice: Number(item.unitPrice),
+        suggestedBatchId: availableBatches[0]?.batchId ?? null,
+        availableBatches,
+      };
+    });
+
+    return {
+      orderId: order.id,
+      orderCode: order.orderCode,
+      createdAt: order.createdAt,
+      branch: order.branch,
+      staff: order.staff,
+      customer: order.customer,
+      paymentMethod: order.paymentMethod,
+      subtotal,
+      discountAmount: Number(order.discountAmount),
+      shippingFee: Number(order.shippingFee),
+      totalAmount: Number(order.totalAmount),
+      pointsUsed: order.pointsUsed,
+      pointsEarned: order.pointsEarned,
+      alreadyDiscountAllocated,
+      alreadyRefundedAmount,
+      alreadyPointsRefunded,
+      alreadyPointsDeducted,
+      items,
+      previousReturnsCount: order.returns.length,
+    };
+  },
+
+  /**
+   * Tạo phiếu Đổi / Trả hàng POS (F8)
+   * - Yêu cầu ADMIN | MANAGER duyệt (hoặc STAFF gửi credentials của ADMIN | MANAGER)
+   * - Hoàn tồn kho vào lô FEFO
+   * - Tính tiền hoàn sau phân bổ giảm giá + cập nhật điểm Loyalty an toàn
+   */
+  async createOrderReturn(input: CreateOrderReturnInput, auth: PosAuthContext) {
+    // 1. Xác thực người duyệt (ADMIN | MANAGER)
+    let approvedById = auth.userId;
+    let approvedByName: string | null = null;
+
+    if (auth.role !== "ADMIN" && auth.role !== "MANAGER") {
+      if (!input.approverUsername?.trim() || !input.approverPassword) {
+        throw new AppError(
+          "Thao tác Đổi/Trả hàng cần Quản lý (MANAGER / ADMIN) nhập tài khoản & mật khẩu duyệt",
+          403,
+          "MANAGER_APPROVAL_REQUIRED",
+        );
+      }
+
+      const approver = await prisma.user.findUnique({
+        where: { username: input.approverUsername.trim() },
+        select: {
+          id: true,
+          fullName: true,
+          role: true,
+          passwordHash: true,
+          branchId: true,
+        },
+      });
+
+      if (
+        !approver ||
+        (approver.role !== "ADMIN" && approver.role !== "MANAGER")
+      ) {
+        throw new AppError(
+          "Tài khoản duyệt không hợp lệ hoặc không có quyền Quản lý",
+          403,
+          "INVALID_APPROVER",
+        );
+      }
+
+      const validPassword = await bcrypt.compare(
+        input.approverPassword,
+        approver.passwordHash,
+      );
+      if (!validPassword) {
+        throw new AppError(
+          "Mật khẩu Quản lý duyệt không chính xác",
+          401,
+          "INVALID_APPROVER_PASSWORD",
+        );
+      }
+
+      if (
+        approver.role === "MANAGER" &&
+        auth.userBranchId &&
+        approver.branchId &&
+        approver.branchId !== auth.userBranchId
+      ) {
+        throw new AppError(
+          "Quản lý duyệt không thuộc chi nhánh hiện tại",
+          403,
+          "APPROVER_BRANCH_MISMATCH",
+        );
+      }
+
+      approvedById = approver.id;
+      approvedByName = approver.fullName;
+    }
+
+    const uniqueProductIds = new Set(input.items.map((i) => i.productId));
+    if (uniqueProductIds.size !== input.items.length) {
+      throw new AppError(
+        "Không được chọn trùng cùng một sản phẩm trong một phiếu trả hàng",
+        400,
+        "DUPLICATE_RETURN_PRODUCT",
+      );
+    }
+
+    return prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: {
+          orderCode: { equals: input.orderCode.trim(), mode: "insensitive" },
+        },
+        include: {
+          branch: { select: { id: true, code: true, name: true } },
+          customer: {
+            select: { id: true, name: true, phone: true, points: true },
+          },
+          items: {
+            include: {
+              product: {
+                select: {
+                  id: true,
+                  sku: true,
+                  name: true,
+                  unit: true,
+                  costPrice: true,
+                },
+              },
+            },
+          },
+          returns: {
+            include: { items: true },
+          },
+        },
+      });
+
+      if (!order) {
+        throw new AppError(
+          `Không tìm thấy hóa đơn "${input.orderCode}"`,
+          404,
+          "ORDER_NOT_FOUND",
+        );
+      }
+
+      if (
+        auth.role !== "ADMIN" &&
+        auth.userBranchId &&
+        order.branchId !== auth.userBranchId
+      ) {
+        throw new AppError(
+          `Hóa đơn ${order.orderCode} thuộc chi nhánh ${order.branch.code}, bạn không có quyền hoàn trả`,
+          403,
+          "CROSS_BRANCH_FORBIDDEN",
+        );
+      }
+
+      if (order.orderType !== "RETAIL") {
+        throw new AppError(
+          `Hóa đơn dịch vụ (${order.orderType}) không hỗ trợ trả hàng hóa`,
+          400,
+          "INVALID_ORDER_TYPE_FOR_RETURN",
+        );
+      }
+
+      if (order.paymentStatus !== "PAID") {
+        throw new AppError(
+          `Chỉ được hoàn trả hóa đơn đã thanh toán (PAID)`,
+          400,
+          "ORDER_NOT_PAID",
+        );
+      }
+
+      const orderItemMap = new Map(order.items.map((i) => [i.productId, i]));
+      const previouslyReturnedMap = new Map<string, number>();
+
+      let prevDiscountAllocated = 0;
+      let prevPointsRefunded = 0;
+      let prevPointsDeducted = 0;
+
+      for (const prev of order.returns) {
+        prevDiscountAllocated += Number(prev.discountAllocated);
+        prevPointsRefunded += prev.pointsRefunded;
+        prevPointsDeducted += prev.pointsDeducted;
+        for (const it of prev.items) {
+          previouslyReturnedMap.set(
+            it.productId,
+            (previouslyReturnedMap.get(it.productId) ?? 0) + it.quantity,
+          );
+        }
+      }
+
+      let grossAmount = 0;
+      let totalQtyThisReturn = 0;
+
+      for (const item of input.items) {
+        const orderItem = orderItemMap.get(item.productId);
+        if (!orderItem) {
+          throw new AppError(
+            "Sản phẩm trả không nằm trong hóa đơn gốc",
+            400,
+            "PRODUCT_NOT_IN_ORDER",
+          );
+        }
+
+        const alreadyReturned = previouslyReturnedMap.get(item.productId) ?? 0;
+        const returnableQty = orderItem.quantity - alreadyReturned;
+
+        if (item.quantity > returnableQty) {
+          throw new AppError(
+            `Sản phẩm "${orderItem.product.name}" chỉ còn tối đa ${returnableQty} ${orderItem.product.unit} có thể trả`,
+            400,
+            "RETURN_QTY_EXCEEDED",
+          );
+        }
+
+        grossAmount += Number(orderItem.unitPrice) * item.quantity;
+        totalQtyThisReturn += item.quantity;
+      }
+
+      const totalPurchasedQty = order.items.reduce(
+        (sum, i) => sum + i.quantity,
+        0,
+      );
+      const totalPreviouslyReturnedQty = Array.from(
+        previouslyReturnedMap.values(),
+      ).reduce((sum, q) => sum + q, 0);
+      const isFinalFullReturn =
+        totalPreviouslyReturnedQty + totalQtyThisReturn === totalPurchasedQty;
+
+      const orderSubtotal = order.items.reduce(
+        (sum, i) => sum + Number(i.unitPrice) * i.quantity,
+        0,
+      );
+      const orderDiscount = Number(order.discountAmount ?? 0);
+      const remainingDiscount = Math.max(
+        0,
+        orderDiscount - prevDiscountAllocated,
+      );
+
+      const discountAllocated =
+        orderDiscount <= 0 || orderSubtotal <= 0
+          ? 0
+          : isFinalFullReturn
+            ? remainingDiscount
+            : Math.min(
+                remainingDiscount,
+                Math.round(orderDiscount * (grossAmount / orderSubtotal)),
+              );
+
+      const refundAmount = Math.max(0, grossAmount - discountAllocated);
+
+      // Tính toán hoàn/thu hồi điểm Loyalty
+      let pointsRefunded = 0;
+      let pointsDeducted = 0;
+
+      if (order.customerId && order.customer) {
+        const remainingPointsUsed = Math.max(
+          0,
+          order.pointsUsed - prevPointsRefunded,
+        );
+        const remainingPointsEarned = Math.max(
+          0,
+          order.pointsEarned - prevPointsDeducted,
+        );
+
+        if (remainingPointsUsed > 0 && orderSubtotal > 0) {
+          pointsRefunded = isFinalFullReturn
+            ? remainingPointsUsed
+            : Math.min(
+                remainingPointsUsed,
+                Math.round(order.pointsUsed * (grossAmount / orderSubtotal)),
+              );
+        }
+
+        if (remainingPointsEarned > 0) {
+          const orderNetGoodsPaid = Math.max(
+            1,
+            Number(order.totalAmount) - Number(order.shippingFee),
+          );
+          pointsDeducted = isFinalFullReturn
+            ? remainingPointsEarned
+            : Math.min(
+                remainingPointsEarned,
+                Math.round(
+                  order.pointsEarned * (refundAmount / orderNetGoodsPaid),
+                ),
+              );
+        }
+
+        const nextCustomerPoints = Math.max(
+          0,
+          order.customer.points + pointsRefunded - pointsDeducted,
+        );
+
+        if (nextCustomerPoints !== order.customer.points) {
+          await tx.customer.update({
+            where: { id: order.customer.id },
+            data: { points: nextCustomerPoints },
+          });
+        }
+      }
+
+      // Hoàn tồn kho vào lô FEFO
+      const returnItemsData: Array<{
+        productId: string;
+        batchId: string;
+        quantity: number;
+        unitPrice: number;
+        unitCost: number;
+      }> = [];
+      const auditItems: Array<{
+        productId: string;
+        sku: string;
+        productName: string;
+        batchId: string;
+        batchCode: string;
+        quantity: number;
+        unitPrice: number;
+        unitCost: number;
+      }> = [];
+
+      for (const item of input.items) {
+        const orderItem = orderItemMap.get(item.productId)!;
+
+        let targetBatch = null;
+        if (item.batchId) {
+          targetBatch = await tx.productBatch.findUnique({
+            where: { id: item.batchId },
+          });
+          if (!targetBatch || targetBatch.productId !== item.productId) {
+            throw new AppError(
+              `Lô hàng hoàn kho không hợp lệ cho "${orderItem.product.name}"`,
+              400,
+              "INVALID_RETURN_BATCH",
+            );
+          }
+        } else {
+          targetBatch = await tx.productBatch.findFirst({
+            where: { productId: item.productId },
+            orderBy: [{ expiryDate: "asc" }, { createdAt: "asc" }],
+          });
+
+          if (!targetBatch) {
+            const fallbackCode = `RET-${order.orderCode}-${orderItem.product.sku}`;
+            targetBatch = await tx.productBatch.upsert({
+              where: { batchCode: fallbackCode },
+              update: {},
+              create: {
+                productId: item.productId,
+                batchCode: fallbackCode,
+                costPrice: orderItem.costPrice ?? orderItem.product.costPrice,
+              },
+            });
+          }
+        }
+
+        await tx.branchInventory.upsert({
+          where: {
+            branchId_batchId: {
+              branchId: order.branchId,
+              batchId: targetBatch.id,
+            },
+          },
+          update: {
+            quantity: { increment: item.quantity },
+          },
+          create: {
+            branchId: order.branchId,
+            batchId: targetBatch.id,
+            quantity: item.quantity,
+          },
+        });
+
+        const unitCost = Number(
+          orderItem.costPrice ??
+            targetBatch.costPrice ??
+            orderItem.product.costPrice ??
+            0,
+        );
+
+        returnItemsData.push({
+          productId: item.productId,
+          batchId: targetBatch.id,
+          quantity: item.quantity,
+          unitPrice: Number(orderItem.unitPrice),
+          unitCost,
+        });
+
+        auditItems.push({
+          productId: item.productId,
+          sku: orderItem.product.sku,
+          productName: orderItem.product.name,
+          batchId: targetBatch.id,
+          batchCode: targetBatch.batchCode,
+          quantity: item.quantity,
+          unitPrice: Number(orderItem.unitPrice),
+          unitCost,
+        });
+      }
+
+      const code = generateReturnCode(order.branch.code);
+
+      const orderReturn = await tx.orderReturn.create({
+        data: {
+          code,
+          orderId: order.id,
+          branchId: order.branchId,
+          staffId: auth.userId,
+          approvedById,
+          reason: input.reason.trim(),
+          refundMethod: input.refundMethod,
+          grossAmount,
+          discountAllocated,
+          refundAmount,
+          pointsRefunded,
+          pointsDeducted,
+          items: {
+            create: returnItemsData,
+          },
+        },
+        include: {
+          order: { select: { id: true, orderCode: true } },
+          branch: { select: { id: true, code: true, name: true } },
+          staff: { select: { id: true, fullName: true, role: true } },
+          approvedBy: { select: { id: true, fullName: true, role: true } },
+          items: {
+            include: {
+              product: {
+                select: { id: true, sku: true, name: true, unit: true },
+              },
+              batch: {
+                select: { id: true, batchCode: true, expiryDate: true },
+              },
+            },
+          },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: auth.userId,
+          action: "ORDER_RETURN",
+          entity: "OrderReturn",
+          details: {
+            returnId: orderReturn.id,
+            code: orderReturn.code,
+            orderId: order.id,
+            orderCode: order.orderCode,
+            branchId: order.branchId,
+            branchCode: order.branch.code,
+            approvedById,
+            approvedByName: approvedByName ?? orderReturn.approvedBy.fullName,
+            reason: orderReturn.reason,
+            refundMethod: orderReturn.refundMethod,
+            grossAmount,
+            discountAllocated,
+            refundAmount,
+            pointsRefunded,
+            pointsDeducted,
+            items: auditItems,
+          },
+          ipAddress: auth.ipAddress ?? null,
+        },
+      });
+
+      return {
+        ...orderReturn,
+        grossAmount: Number(orderReturn.grossAmount),
+        discountAllocated: Number(orderReturn.discountAllocated),
+        refundAmount: Number(orderReturn.refundAmount),
+        items: orderReturn.items.map((it) => ({
+          ...it,
+          unitPrice: Number(it.unitPrice),
+          unitCost: Number(it.unitCost),
+        })),
+      };
+    });
+  },
+
+  /**
+   * Lịch sử phiếu Đổi / Trả hàng
+   */
+  async listOrderReturns(query: ListOrderReturnsQuery, auth: PosAuthContext) {
+    const targetBranchId =
+      auth.role === "ADMIN" || auth.role === "ACCOUNTANT"
+        ? (query.branchId ?? undefined)
+        : (auth.userBranchId ?? undefined);
+
+    const rows = await prisma.orderReturn.findMany({
+      where: targetBranchId ? { branchId: targetBranchId } : undefined,
+      include: {
+        order: { select: { id: true, orderCode: true } },
+        branch: { select: { id: true, code: true, name: true } },
+        staff: { select: { id: true, fullName: true, role: true } },
+        approvedBy: { select: { id: true, fullName: true, role: true } },
+        items: {
+          include: {
+            product: {
+              select: { id: true, sku: true, name: true, unit: true },
+            },
+            batch: {
+              select: { id: true, batchCode: true, expiryDate: true },
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      take: query.limit,
+    });
+
+    return rows.map((r) => ({
+      ...r,
+      grossAmount: Number(r.grossAmount),
+      discountAllocated: Number(r.discountAllocated),
+      refundAmount: Number(r.refundAmount),
+      items: r.items.map((it) => ({
+        ...it,
+        unitPrice: Number(it.unitPrice),
+        unitCost: Number(it.unitCost),
+      })),
     }));
   },
 };

@@ -1,9 +1,11 @@
 import type { Request, Response } from "express";
-import { env } from "../../config/env";
-import { AppError } from "../../utils/appError";
 import { asyncHandler } from "../../utils/asyncHandler";
-// import { createOrderSchema, vietqrWebhookSchema } from "./pos.schema";
-import { createOrderSchema } from "./pos.schema";
+import {
+  createOrderReturnSchema,
+  createOrderSchema,
+  listOrderReturnsQuerySchema,
+  lookupOrderQuerySchema,
+} from "./pos.schema";
 import { posService } from "./pos.service";
 
 export const posController = {
@@ -21,32 +23,10 @@ export const posController = {
       message:
         order.paymentMethod === "VIETQR"
           ? "Đã tạo đơn hàng VietQR, đang chờ khách quét mã thanh toán"
-          : "Thanh toán tiền mặt thành công",
+          : "Thanh toán thành công",
       data: order,
     });
   }),
-
-  // vietqrWebhook: asyncHandler(async (req: Request, res: Response) => {
-  //   const secret = req.headers["x-webhook-secret"];
-  //   if (secret !== env.VIETQR_WEBHOOK_SECRET) {
-  //     throw new AppError(
-  //       "Webhook secret không hợp lệ",
-  //       401,
-  //       "INVALID_WEBHOOK_SECRET",
-  //     );
-  //   }
-
-  //   const input = vietqrWebhookSchema.parse(req.body);
-  //   const result = await posService.handleVietqrWebhook(input, req.ip);
-
-  //   res.json({
-  //     success: true,
-  //     message: result.alreadyPaid
-  //       ? "Đơn hàng đã được xác nhận thanh toán trước đó"
-  //       : "Xác nhận thanh toán VietQR thành công",
-  //     data: result,
-  //   });
-  // }),
 
   listOrders: asyncHandler(async (req: Request, res: Response) => {
     const branchId =
@@ -64,6 +44,52 @@ export const posController = {
       success: true,
       count: orders.length,
       data: orders,
+    });
+  }),
+
+  lookupOrder: asyncHandler(async (req: Request, res: Response) => {
+    const query = lookupOrderQuerySchema.parse(req.query);
+    const data = await posService.lookupOrderForReturn(query.orderCode, {
+      userId: req.user!.id,
+      role: req.user!.role,
+      userBranchId: req.user!.branchId,
+      ipAddress: req.ip,
+    });
+
+    res.json({
+      success: true,
+      data,
+    });
+  }),
+
+  createOrderReturn: asyncHandler(async (req: Request, res: Response) => {
+    const input = createOrderReturnSchema.parse(req.body);
+    const data = await posService.createOrderReturn(input, {
+      userId: req.user!.id,
+      role: req.user!.role,
+      userBranchId: req.user!.branchId,
+      ipAddress: req.ip,
+    });
+
+    res.status(201).json({
+      success: true,
+      message: `Đã lập phiếu hoàn trả ${data.code} (${data.refundAmount.toLocaleString("vi-VN")}đ)`,
+      data,
+    });
+  }),
+
+  listOrderReturns: asyncHandler(async (req: Request, res: Response) => {
+    const query = listOrderReturnsQuerySchema.parse(req.query);
+    const data = await posService.listOrderReturns(query, {
+      userId: req.user!.id,
+      role: req.user!.role,
+      userBranchId: req.user!.branchId,
+    });
+
+    res.json({
+      success: true,
+      count: data.length,
+      data,
     });
   }),
 };

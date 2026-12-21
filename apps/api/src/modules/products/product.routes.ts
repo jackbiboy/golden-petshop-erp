@@ -8,7 +8,24 @@ const router = Router();
 router.use(requireAuth);
 
 router.get("/", productController.search);
+router.post(
+  "/",
+  requireRoles("ADMIN", "MANAGER"),
+  productController.createProduct,
+);
+
 router.get("/alerts", productController.alerts);
+
+router.get(
+  "/stock-ins",
+  requireRoles("ADMIN", "MANAGER", "ACCOUNTANT"),
+  productController.listStockReceipts,
+);
+router.post(
+  "/stock-ins",
+  requireRoles("ADMIN", "MANAGER"),
+  productController.createStockReceipt,
+);
 
 router.get(
   "/stocktakes",
@@ -30,6 +47,12 @@ router.post(
   "/break-bulk",
   requireRoles("ADMIN", "MANAGER", "STAFF"),
   productController.breakBulk,
+);
+
+router.patch(
+  "/:id",
+  requireRoles("ADMIN", "MANAGER"),
+  productController.updateProduct,
 );
 
 export default router;

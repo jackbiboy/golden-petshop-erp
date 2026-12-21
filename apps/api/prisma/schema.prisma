@@ -54,6 +54,8 @@ model Branch {
   hotelRooms      HotelRoom[]
   hotelBookings   HotelBooking[]
   stocktakes      Stocktake[]
+  stockReceipts   StockReceipt[]
+  orderReturns    OrderReturn[]
 }
 
 model User {
@@ -76,36 +78,44 @@ model User {
   hotelBookings     HotelBooking[]   @relation("HotelStaffBookings")
   hotelCareLogs     HotelCareLog[]
   stocktakes        Stocktake[]
+  stockReceipts        StockReceipt[]
+  orderReturnsCreated  OrderReturn[] @relation("OrderReturnStaff")
+  orderReturnsApproved OrderReturn[] @relation("OrderReturnApprover")
 }
 
 model Product {
-  id             String         @id @default(uuid())
-  sku            String         @unique
-  barcode        String?        @unique
-  name           String
-  searchKeywords String
-  category       String
-  unit           String
-  costPrice      Decimal        @db.Decimal(12, 2)
-  sellPrice      Decimal        @db.Decimal(12, 2)
-  parentId       String?
-  conversionRate Int             @default(1)
-  minStock       Int             @default(5)
-  batches        ProductBatch[]
-  orderItems     OrderItem[]
-  stocktakeItems StocktakeItem[]
-  createdAt      DateTime        @default(now())
+  id                String             @id @default(uuid())
+  sku               String             @unique
+  barcode           String?            @unique
+  name              String
+  searchKeywords    String
+  category          String
+  unit              String
+  costPrice         Decimal            @db.Decimal(12, 2)
+  sellPrice         Decimal            @db.Decimal(12, 2)
+  parentId          String?
+  conversionRate    Int                @default(1)
+  minStock          Int                @default(5)
+  batches           ProductBatch[]
+  orderItems        OrderItem[]
+  stocktakeItems    StocktakeItem[]
+  stockReceiptItems StockReceiptItem[] // <-- thêm dòng này
+  orderReturnItems  OrderReturnItem[]  // <-- thêm dòng này
+  createdAt         DateTime           @default(now())
 }
 
 model ProductBatch {
-  id          String            @id @default(uuid())
-  productId   String
-  product     Product           @relation(fields: [productId], references: [id])
-  batchCode   String            @unique
-  expiryDate  DateTime?
-  inventories    BranchInventory[]
-  stocktakeItems StocktakeItem[]
-  createdAt      DateTime          @default(now())
+  id                String             @id @default(uuid())
+  productId         String
+  product           Product            @relation(fields: [productId], references: [id])
+  batchCode         String             @unique
+  expiryDate        DateTime?
+  costPrice         Decimal?           @db.Decimal(12, 2)
+  inventories       BranchInventory[]
+  stocktakeItems    StocktakeItem[]
+  stockReceiptItems StockReceiptItem[]
+  orderReturnItems  OrderReturnItem[]
+  createdAt         DateTime           @default(now())
 }
 
 model BranchInventory {
@@ -173,17 +183,19 @@ model Order {
   orderType        OrderType       @default(RETAIL)
   spaAppointment   SpaAppointment?
   hotelBooking     HotelBooking?
+  returns          OrderReturn[]
   createdAt        DateTime        @default(now())
 }
 
 model OrderItem {
-  id        String  @id @default(uuid())
+  id        String   @id @default(uuid())
   orderId   String
-  order     Order   @relation(fields: [orderId], references: [id])
+  order     Order    @relation(fields: [orderId], references: [id])
   productId String
-  product   Product @relation(fields: [productId], references: [id])
+  product   Product  @relation(fields: [productId], references: [id])
   quantity  Int
-  unitPrice Decimal @db.Decimal(12, 2)
+  unitPrice Decimal  @db.Decimal(12, 2)
+  costPrice Decimal? @db.Decimal(12, 2)
 }
 
 model AttendanceLog {
@@ -209,6 +221,9 @@ model AuditLog {
   details   Json?
   ipAddress String?
   createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([action, createdAt])
 }
 
 // ==========================================
@@ -416,5 +431,83 @@ model StocktakeItem {
   reason      String
 
   @@index([stocktakeId])
+  @@index([batchId])
+}
+
+// ==========================================
+// PHASE 3: NHẬP KHO THEO LÔ FEFO & ĐỔI/TRẢ HÀNG POS
+// ==========================================
+
+model StockReceipt {
+  id           String             @id @default(uuid())
+  code         String             @unique
+  branchId     String
+  branch       Branch             @relation(fields: [branchId], references: [id])
+  staffId      String
+  staff        User               @relation(fields: [staffId], references: [id])
+  supplierName String?
+  note         String?
+  totalCost    Decimal            @db.Decimal(12, 2)
+  items        StockReceiptItem[]
+  createdAt    DateTime           @default(now())
+
+  @@index([branchId, createdAt])
+}
+
+model StockReceiptItem {
+  id         String       @id @default(uuid())
+  receiptId  String
+  receipt    StockReceipt @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  productId  String
+  product    Product      @relation(fields: [productId], references: [id])
+  batchId    String
+  batch      ProductBatch @relation(fields: [batchId], references: [id])
+  batchCode  String
+  expiryDate DateTime?
+  quantity   Int
+  unitCost   Decimal      @db.Decimal(12, 2)
+
+  @@index([receiptId])
+  @@index([batchId])
+}
+
+model OrderReturn {
+  id                String            @id @default(uuid())
+  code              String            @unique
+  orderId           String
+  order             Order             @relation(fields: [orderId], references: [id])
+  branchId          String
+  branch            Branch            @relation(fields: [branchId], references: [id])
+  staffId           String
+  staff             User              @relation("OrderReturnStaff", fields: [staffId], references: [id])
+  approvedById      String
+  approvedBy        User              @relation("OrderReturnApprover", fields: [approvedById], references: [id])
+  reason            String
+  refundMethod      PaymentMethod     @default(CASH)
+  grossAmount       Decimal           @db.Decimal(12, 2)
+  discountAllocated Decimal           @default(0) @db.Decimal(12, 2)
+  refundAmount      Decimal           @db.Decimal(12, 2)
+  pointsRefunded    Int               @default(0)
+  pointsDeducted    Int               @default(0)
+  items             OrderReturnItem[]
+  createdAt         DateTime          @default(now())
+
+  @@index([orderId])
+  @@index([branchId, createdAt])
+}
+
+model OrderReturnItem {
+  id         String       @id @default(uuid())
+  returnId   String
+  returnDoc  OrderReturn  @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  productId  String
+  product    Product      @relation(fields: [productId], references: [id])
+  batchId    String
+  batch      ProductBatch @relation(fields: [batchId], references: [id])
+  quantity   Int
+  unitPrice  Decimal      @db.Decimal(12, 2)
+  unitCost   Decimal      @default(0) @db.Decimal(12, 2)
+
+  @@index([returnId])
   @@index([batchId])
 }

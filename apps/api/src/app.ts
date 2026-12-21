@@ -13,6 +13,7 @@ import customerRoutes from "./modules/customers/customer.routes";
 import { reportsRouter } from "./modules/reports/reports.routes";
 import spaRoutes from "./modules/spa/spa.routes";
 import hotelRoutes from "./modules/hotel/hotel.routes";
+import auditLogRoutes from "./modules/audit-logs/audit-log.routes";
 
 const app = express();
 
@@ -69,6 +70,7 @@ app.use("/api/pos", posRoutes);
 app.use("/api/attendance", attendanceRoutes);
 app.use("/api/customers", customerRoutes);
 app.use("/api/reports", reportsRouter);
+app.use("/api/audit-logs", auditLogRoutes);
 app.use("/api/spa", spaRoutes);
 app.use("/api/hotel", hotelRoutes);
 

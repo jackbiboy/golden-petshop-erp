@@ -19,6 +19,7 @@ import {
   HeartHandshake,
   Scissors,
   BedDouble,
+  ScrollText,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSocket } from "@/contexts/SocketContext";
@@ -102,6 +103,14 @@ const NAV_ITEMS: NavItem[] = [
     sublabel: "Tổng hợp tháng & Xuất CSV",
     icon: WalletCards,
     roles: ["ADMIN", "ACCOUNTANT", "MANAGER"],
+    group: "QUẢN LÝ",
+  },
+  {
+    to: "/audit-logs",
+    label: "Nhật ký Kiểm toán",
+    sublabel: "Truy vết thao tác & Tồn kho",
+    icon: ScrollText,
+    roles: ["ADMIN", "ACCOUNTANT"],
     group: "QUẢN LÝ",
   },
 ];

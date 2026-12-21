@@ -44,6 +44,7 @@ import { useSocket } from "@/contexts/SocketContext";
 import { useToast } from "@/components/ui/Toast";
 import { CustomerCreateModal } from "@/components/pos/CustomerCreateModal";
 import { ReceiptModal } from "@/components/pos/ReceiptModal";
+import { PosReturnModal } from "@/components/pos/PosReturnModal";
 import type { Customer, Order, PaymentMethod, Product } from "@/types";
 
 interface CartItem {
@@ -1533,41 +1534,22 @@ export function PosPage() {
       )}
 
       {/* Modal 4: Đổi / Trả hàng (F8) */}
-      {returnModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-espresso-900/40 backdrop-blur-[2px]">
-          <div className="w-full max-w-lg bg-surface border border-cream-200 rounded-3xl p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <RotateCcw className="w-5 h-5 text-amber-600" />
-                <h3 className="text-base font-bold text-espresso-900">
-                  Quy trình Đổi / Trả hàng (F8)
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setReturnModalOpen(false)}
-                className="p-1.5 rounded-xl bg-cream-100 text-espresso-500 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-espresso-600 leading-relaxed bg-cream-50 p-3.5 rounded-2xl border border-cream-200">
-              Theo chuẩn kiểm soát thất thoát bán lẻ, nghiệp vụ{" "}
-              <strong>Đổi / Trả hàng</strong> được tách khỏi luồng quét bán mới:
-              cần tra cứu đúng mã hóa đơn gốc, kiểm tra hoàn lô FEFO và có{" "}
-              <strong>Quản lý (MANAGER / ADMIN)</strong> duyệt hoàn tiền. Module{" "}
-              <code>OrderReturn</code> sẽ được mở rộng ở Phase kế tiếp.
-            </p>
-            <button
-              type="button"
-              onClick={() => setReturnModalOpen(false)}
-              className="w-full py-2.5 rounded-xl bg-amber-500 text-white font-bold text-xs cursor-pointer"
-            >
-              Đã hiểu & Quay lại quầy bán (Esc)
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Modal 4: Đổi / Trả hàng (F8) */}
+      <PosReturnModal
+        open={returnModalOpen}
+        onClose={() => {
+          setReturnModalOpen(false);
+          focusScanBar();
+        }}
+        recentOrders={orders}
+        onReturnSuccess={() => {
+          void fetchOrders();
+          void api
+            .get<ApiEnvelope<Product[]>>("/products")
+            .then((res) => setAllProducts(unwrap(res.data)))
+            .catch(() => {});
+        }}
+      />
 
       {/* Modal 5: VietQR Real-time */}
       {qrOrder && (

@@ -57,30 +57,53 @@ export const reportsService = {
 
     const { start, end } = getVnDateRange(params.from, params.to);
 
-    // 1. Lấy toàn bộ đơn hàng PAID trong khoảng thời gian
-    const orders = await prisma.order.findMany({
-      where: {
-        paymentStatus: "PAID",
-        createdAt: { gte: start, lte: end },
-        ...(effectiveBranchId ? { branchId: effectiveBranchId } : {}),
-      },
-      include: {
-        branch: { select: { id: true, code: true, name: true } },
-        items: {
-          include: {
-            product: {
-              select: { id: true, sku: true, name: true, costPrice: true },
+    // 1. Lấy toàn bộ đơn hàng PAID và phiếu Đổi/Trả hàng trong khoảng thời gian
+    const [orders, returns] = await Promise.all([
+      prisma.order.findMany({
+        where: {
+          paymentStatus: "PAID",
+          createdAt: { gte: start, lte: end },
+          ...(effectiveBranchId ? { branchId: effectiveBranchId } : {}),
+        },
+        include: {
+          branch: { select: { id: true, code: true, name: true } },
+          items: {
+            include: {
+              product: {
+                select: { id: true, sku: true, name: true, costPrice: true },
+              },
             },
           },
         },
-      },
-      orderBy: { createdAt: "asc" },
-    });
+        orderBy: { createdAt: "asc" },
+      }),
+      prisma.orderReturn.findMany({
+        where: {
+          createdAt: { gte: start, lte: end },
+          ...(effectiveBranchId ? { branchId: effectiveBranchId } : {}),
+        },
+        include: {
+          branch: { select: { id: true, code: true, name: true } },
+          items: {
+            select: {
+              productId: true,
+              quantity: true,
+              unitPrice: true,
+              unitCost: true,
+            },
+          },
+        },
+        orderBy: { createdAt: "asc" },
+      }),
+    ]);
 
     // 2. Tính KPI tổng hợp, theo ngày, theo PTTT, theo chi nhánh, Top sản phẩm
-    let totalRevenue = 0;
+    let grossOrderRevenue = 0;
+    let totalDiscount = 0;
+    let totalRefunds = 0;
     let totalCost = 0;
     const totalOrders = orders.length;
+    const totalReturnsCount = returns.length;
 
     const dailyMap = new Map<
       string,
@@ -110,7 +133,6 @@ export const reportsService = {
       }
     >();
 
-    // Khởi tạo đủ các ngày trong range để biểu đồ không bị khuyết ngày 0đ
     const cursor = new Date(`${params.from}T00:00:00.000+07:00`);
     const endCursor = new Date(`${params.to}T00:00:00.000+07:00`);
     while (cursor <= endCursor) {
@@ -120,17 +142,17 @@ export const reportsService = {
     }
 
     for (const order of orders) {
+      // order.totalAmount đã trừ discountAmount ở tầng tạo đơn
       const orderRevenue = Number(order.totalAmount ?? 0);
-      totalRevenue += orderRevenue;
+      const orderDiscount = Number(order.discountAmount ?? 0);
+      grossOrderRevenue += orderRevenue;
+      totalDiscount += orderDiscount;
 
       let orderCost = 0;
       for (const item of order.items) {
         const qty = Number(item.quantity ?? 0);
         const unitPrice = Number(item.unitPrice ?? 0);
-        // Ưu tiên costPrice snapshot trên OrderItem (nếu có), fallback về Product.costPrice
-        const unitCost = Number(
-          (item as any).costPrice ?? item.product?.costPrice ?? 0,
-        );
+        const unitCost = Number(item.costPrice ?? item.product?.costPrice ?? 0);
         orderCost += qty * unitCost;
 
         const pId = item.productId;
@@ -147,7 +169,6 @@ export const reportsService = {
       }
       totalCost += orderCost;
 
-      // Daily series
       const dateKey = toVnDateKey(order.createdAt);
       const dayEntry = dailyMap.get(dateKey) ?? {
         date: dateKey,
@@ -160,14 +181,12 @@ export const reportsService = {
       dayEntry.profit += orderRevenue - orderCost;
       dailyMap.set(dateKey, dayEntry);
 
-      // Payment breakdown
       const method = order.paymentMethod;
       const pm = paymentMap.get(method) ?? { method, amount: 0, count: 0 };
       pm.amount += orderRevenue;
       pm.count += 1;
       paymentMap.set(method, pm);
 
-      // Branch breakdown
       if (order.branch) {
         const br = branchMap.get(order.branch.id) ?? {
           branchCode: order.branch.code,
@@ -181,7 +200,53 @@ export const reportsService = {
       }
     }
 
-    // 3. Cảnh báo tồn kho cận date FEFO (query qua BranchInventory nối ProductBatch)
+    // 2b. Trừ hoàn trả hàng (OrderReturn) khỏi Doanh thu thuần, Giá vốn, Daily, Branch & TopProducts
+    for (const ret of returns) {
+      const refundAmount = Number(ret.refundAmount ?? 0);
+      totalRefunds += refundAmount;
+
+      let returnedCost = 0;
+      for (const item of ret.items) {
+        const qty = Number(item.quantity ?? 0);
+        const unitPrice = Number(item.unitPrice ?? 0);
+        const unitCost = Number(item.unitCost ?? 0);
+        returnedCost += qty * unitCost;
+
+        const existingProd = topProductMap.get(item.productId);
+        if (existingProd) {
+          existingProd.quantity = Math.max(0, existingProd.quantity - qty);
+          existingProd.revenue = Math.max(
+            0,
+            existingProd.revenue - qty * unitPrice,
+          );
+        }
+      }
+      totalCost = Math.max(0, totalCost - returnedCost);
+
+      const dateKey = toVnDateKey(ret.createdAt);
+      const dayEntry = dailyMap.get(dateKey);
+      if (dayEntry) {
+        dayEntry.revenue -= refundAmount;
+        dayEntry.profit -= refundAmount - returnedCost;
+      }
+
+      const method = ret.refundMethod;
+      const pm = paymentMap.get(method);
+      if (pm) {
+        pm.amount -= refundAmount;
+      }
+
+      if (ret.branch) {
+        const br = branchMap.get(ret.branch.id);
+        if (br) {
+          br.revenue -= refundAmount;
+        }
+      }
+    }
+
+    const totalRevenue = grossOrderRevenue - totalRefunds;
+
+    // 3. Cảnh báo tồn kho cận date FEFO
     const alertDateLimit = new Date();
     alertDateLimit.setDate(alertDateLimit.getDate() + 45);
 
@@ -244,10 +309,13 @@ export const reportsService = {
       },
       summary: {
         totalRevenue,
+        grossOrderRevenue,
+        totalDiscount,
+        totalRefunds,
+        totalReturnsCount,
         totalOrders,
         averageOrderValue:
           totalOrders > 0 ? Math.round(totalRevenue / totalOrders) : 0,
-        // RBAC Field-level security: STAFF tuyệt đối không nhận được dữ liệu giá vốn & lợi nhuận
         ...(isStaff ? {} : { totalCost, grossProfit, profitMargin }),
       },
       dailySeries: Array.from(dailyMap.values()).map((d) => ({
@@ -263,6 +331,7 @@ export const reportsService = {
         (a, b) => b.revenue - a.revenue,
       ),
       topProducts: Array.from(topProductMap.values())
+        .filter((p) => p.quantity > 0 || p.revenue > 0)
         .sort((a, b) => b.revenue - a.revenue)
         .slice(0, 8),
       fefoAlerts,

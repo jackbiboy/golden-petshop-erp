@@ -28,6 +28,8 @@ import {
   Trash2,
   History,
   CheckCircle2,
+  PackagePlus,
+  Pencil,
 } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
 import {
@@ -38,6 +40,8 @@ import {
 } from "@/lib/format";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/components/ui/Toast";
+import { ProductFormModal } from "@/components/inventory/ProductFormModal";
+import { StockInPanel } from "@/components/inventory/StockInPanel";
 import type {
   Branch,
   InventoryAlertsResponse,
@@ -69,7 +73,7 @@ interface StocktakeDraftRow {
   reason: string;
 }
 
-type InventoryTab = "STOCK" | "ALERTS" | "STOCKTAKE";
+type InventoryTab = "STOCK" | "ALERTS" | "STOCKIN" | "STOCKTAKE";
 type AlertDaysFilter = 30 | 60;
 
 function getExpiryBadge(expiryDate: string | null) {
@@ -165,8 +169,13 @@ export function InventoryPage() {
     child: Product;
     rate: number;
   } | null>(null);
+  // Modal Tạo / Sửa SKU (ADMIN | MANAGER)
+
   const [bulkQuantity, setBulkQuantity] = useState("1");
   const [breakingBulk, setBreakingBulk] = useState(false);
+
+  const [productModalOpen, setProductModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
 
   const fetchCatalogAndProducts = useCallback(async (q = "") => {
     setLoading(true);
@@ -682,6 +691,21 @@ export function InventoryPage() {
         {canViewStocktakes && (
           <button
             type="button"
+            onClick={() => setActiveTab("STOCKIN")}
+            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
+              activeTab === "STOCKIN"
+                ? "bg-amber-500 text-white shadow-xs"
+                : "bg-cream-50 text-espresso-700 hover:bg-cream-100"
+            }`}
+          >
+            <PackagePlus className="w-4 h-4" />
+            Nhập kho theo Lô
+          </button>
+        )}
+
+        {canViewStocktakes && (
+          <button
+            type="button"
             onClick={() => setActiveTab("STOCKTAKE")}
             className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer ${
               activeTab === "STOCKTAKE"
@@ -766,6 +790,30 @@ export function InventoryPage() {
                 />
                 Làm mới
               </button>
+              <button
+                type="button"
+                onClick={() => fetchCatalogAndProducts(searchTerm)}
+                className="px-3 py-2 rounded-xl bg-cream-100 hover:bg-cream-200 border border-cream-200 text-espresso-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
+                />
+                Làm mới
+              </button>
+
+              {canCreateStocktake && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingProduct(null);
+                    setProductModalOpen(true);
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tạo SKU mới
+                </button>
+              )}
             </div>
           </div>
 
@@ -984,6 +1032,21 @@ export function InventoryPage() {
                                   >
                                     <Scissors className="w-3.5 h-3.5" />
                                     Xả bao
+                                  </button>
+                                )}
+
+                                {canCreateStocktake && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingProduct(product);
+                                      setProductModalOpen(true);
+                                    }}
+                                    title="Chỉnh sửa sản phẩm"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cream-100 hover:bg-cream-200 text-espresso-700 font-semibold cursor-pointer"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    Sửa
                                   </button>
                                 )}
                               </div>
@@ -1249,7 +1312,16 @@ export function InventoryPage() {
           </div>
         </div>
       )}
-
+      {/* TAB NHẬP KHO THEO LÔ FEFO */}
+      {activeTab === "STOCKIN" && canViewStocktakes && (
+        <StockInPanel
+          catalog={catalog}
+          onStockInSuccess={() => {
+            void fetchCatalogAndProducts(searchTerm);
+            void fetchAlerts(alertDays);
+          }}
+        />
+      )}
       {/* TAB 3: PHIẾU KIỂM KHO & ĐIỀU CHỈNH TỒN KHO */}
       {activeTab === "STOCKTAKE" && canViewStocktakes && (
         <div className="space-y-5">
@@ -1747,6 +1819,17 @@ export function InventoryPage() {
           </div>
         </div>
       )}
+      {/* Modal Tạo / Sửa Sản phẩm (SKU) */}
+      <ProductFormModal
+        open={productModalOpen}
+        editingProduct={editingProduct}
+        parentCandidates={catalog}
+        onClose={() => setProductModalOpen(false)}
+        onSaved={() => {
+          void fetchCatalogAndProducts(searchTerm);
+          void fetchAlerts(alertDays);
+        }}
+      />
     </div>
   );
 }

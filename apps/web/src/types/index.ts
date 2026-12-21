@@ -211,3 +211,188 @@ export interface StocktakeRecord {
   };
   items: StocktakeItemRecord[];
 }
+
+// ==========================================
+// PHASE 3: NHẬP KHO, ĐỔI/TRẢ HÀNG & AUDIT LOG
+// ==========================================
+
+export interface StockReceiptItemRecord {
+  id: string;
+  productId: string;
+  batchId: string;
+  batchCode: string;
+  expiryDate: string | null;
+  quantity: number;
+  unitCost: number;
+  product: {
+    id: string;
+    sku: string;
+    name: string;
+    unit: string;
+  };
+  batch: {
+    id: string;
+    batchCode: string;
+    expiryDate: string | null;
+  };
+}
+
+export interface StockReceiptRecord {
+  id: string;
+  code: string;
+  branchId: string;
+  supplierName?: string | null;
+  note?: string | null;
+  totalCost: number;
+  createdAt: string;
+  branch: Branch;
+  staff: {
+    id: string;
+    fullName: string;
+    role: Role;
+  };
+  items: StockReceiptItemRecord[];
+}
+
+export interface OrderReturnBatchOption {
+  batchId: string;
+  batchCode: string;
+  expiryDate: string | null;
+  currentBranchQty: number;
+  wasDeductedInOrder: boolean;
+}
+
+export interface OrderReturnLookupItem {
+  orderItemId: string;
+  productId: string;
+  sku: string;
+  name: string;
+  unit: string;
+  purchasedQty: number;
+  returnedQty: number;
+  returnableQty: number;
+  unitPrice: number;
+  suggestedBatchId: string | null;
+  availableBatches: OrderReturnBatchOption[];
+}
+
+export interface OrderReturnLookupResponse {
+  orderId: string;
+  orderCode: string;
+  createdAt: string;
+  branch: Branch;
+  staff: {
+    id: string;
+    fullName: string;
+  };
+  customer: {
+    id: string;
+    name: string;
+    phone: string;
+    points: number;
+  } | null;
+  paymentMethod: PaymentMethod;
+  subtotal: number;
+  discountAmount: number;
+  shippingFee: number;
+  totalAmount: number;
+  pointsUsed: number;
+  pointsEarned: number;
+  alreadyDiscountAllocated: number;
+  alreadyRefundedAmount: number;
+  alreadyPointsRefunded: number;
+  alreadyPointsDeducted: number;
+  items: OrderReturnLookupItem[];
+  previousReturnsCount: number;
+}
+
+export interface OrderReturnItemRecord {
+  id: string;
+  productId: string;
+  batchId: string;
+  quantity: number;
+  unitPrice: number;
+  unitCost: number;
+  product: {
+    id: string;
+    sku: string;
+    name: string;
+    unit: string;
+  };
+  batch: {
+    id: string;
+    batchCode: string;
+    expiryDate: string | null;
+  };
+}
+
+export interface OrderReturnRecord {
+  id: string;
+  code: string;
+  orderId: string;
+  branchId: string;
+  reason: string;
+  refundMethod: PaymentMethod;
+  grossAmount: number;
+  discountAllocated: number;
+  refundAmount: number;
+  pointsRefunded: number;
+  pointsDeducted: number;
+  createdAt: string;
+  order: {
+    id: string;
+    orderCode: string;
+  };
+  branch: Branch;
+  staff: {
+    id: string;
+    fullName: string;
+    role: Role;
+  };
+  approvedBy: {
+    id: string;
+    fullName: string;
+    role: Role;
+  };
+  items: OrderReturnItemRecord[];
+}
+
+export interface AuditLogRecord {
+  id: string;
+  userId: string;
+  action: string;
+  entity: string;
+  details: Record<string, unknown> | null;
+  ipAddress: string | null;
+  createdAt: string;
+  user: {
+    id: string;
+    username: string;
+    fullName: string;
+    role: Role;
+    branch?: {
+      code: string;
+      name: string;
+    } | null;
+  };
+}
+
+export interface AuditLogListResponse {
+  items: AuditLogRecord[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+  filters: {
+    actions: string[];
+    entities: string[];
+    users: Array<{
+      id: string;
+      username: string;
+      fullName: string;
+      role: Role;
+    }>;
+  };
+}

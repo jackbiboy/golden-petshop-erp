@@ -238,7 +238,7 @@ export const DashboardPage: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-[#FFFDF9] p-5 rounded-2xl border border-[#EADBC8] shadow-xs">
           <div className="flex items-center justify-between text-[#7A6A58] text-sm font-medium">
-            <span>Tổng Doanh thu</span>
+            <span>Doanh thu thuần</span>
             <span className="p-2 rounded-xl bg-[#FFF3DF] text-[#D98218]">
               <Wallet className="w-5 h-5" />
             </span>
@@ -249,6 +249,27 @@ export const DashboardPage: React.FC = () => {
           <p className="mt-1 text-xs text-emerald-700 font-medium">
             Đơn PAID từ {from} đến {to}
           </p>
+          {((data?.summary.totalDiscount ?? 0) > 0 ||
+            (data?.summary.totalRefunds ?? 0) > 0) && (
+            <div className="mt-1.5 pt-1.5 border-t border-[#F3EAD8] text-[11px] text-[#7A6A58] space-y-0.5">
+              {(data?.summary.totalDiscount ?? 0) > 0 && (
+                <div>
+                  Giảm giá Loyalty:{" "}
+                  <span className="font-semibold text-[#D98218]">
+                    -{formatVnd(data?.summary.totalDiscount)}
+                  </span>
+                </div>
+              )}
+              {(data?.summary.totalRefunds ?? 0) > 0 && (
+                <div>
+                  Hoàn trả ({data?.summary.totalReturnsCount ?? 0} phiếu):{" "}
+                  <span className="font-semibold text-rose-600">
+                    -{formatVnd(data?.summary.totalRefunds)}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="bg-[#FFFDF9] p-5 rounded-2xl border border-[#EADBC8] shadow-xs">

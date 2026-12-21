@@ -237,10 +237,26 @@ router.post("/vietqr-webhook", async (req, res, next) => {
 router.use(requireAuth);
 
 router.get("/orders", posController.listOrders);
+router.get(
+  "/orders/lookup",
+  requireRoles("ADMIN", "MANAGER", "STAFF"),
+  posController.lookupOrder,
+);
 router.post(
   "/orders",
   requireRoles("ADMIN", "MANAGER", "STAFF"),
   posController.createOrder,
+);
+
+router.get(
+  "/returns",
+  requireRoles("ADMIN", "ACCOUNTANT", "MANAGER", "STAFF"),
+  posController.listOrderReturns,
+);
+router.post(
+  "/returns",
+  requireRoles("ADMIN", "MANAGER", "STAFF"),
+  posController.createOrderReturn,
 );
 
 export default router;
