@@ -91,6 +91,7 @@ export default function SpaPage() {
   });
   const [appointments, setAppointments] = useState<SpaAppointmentItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busyApptId, setBusyApptId] = useState<string | null>(null);
   const [branchId, setBranchId] = useState<string>("ALL");
   const [date, setDate] = useState<string>(getVnToday());
   const [search, setSearch] = useState<string>("");
@@ -157,47 +158,72 @@ export default function SpaPage() {
     setTimeout(() => setToast(null), 3500);
   };
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  // Tách loadMeta: chỉ gọi 1 lần khi mở trang hoặc khi Admin sửa bảng giá
+  const loadMeta = useCallback(async () => {
     try {
-      const [metaRes, apptRes] = await Promise.all([
-        api.get("/spa/meta"),
-        api.get("/spa/appointments", {
+      const metaRes = await api.get("/spa/meta");
+      const metaData = unwrap<SpaMetaResponse>(metaRes.data);
+      setMeta(metaData);
+      setFormBranchId((prev) => prev || metaData.branches[0]?.id || "");
+      setFormServiceId((prev) => prev || metaData.services[0]?.id || "");
+    } catch {
+      notify("err", "Không thể tải cấu hình dịch vụ Spa.");
+    }
+  }, []);
+
+  // Tách loadAppointments: chỉ gọi danh sách lịch hẹn, hỗ trợ silent mode không bật spinner
+  const loadAppointments = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const apptRes = await api.get("/spa/appointments", {
           params: {
             branchId: branchId === "ALL" ? undefined : branchId,
             date: date || undefined,
             search: search.trim() || undefined,
           },
-        }),
-      ]);
-      const metaData = unwrap<SpaMetaResponse>(metaRes.data);
-      const apptData = unwrap<SpaAppointmentItem[]>(apptRes.data);
-      setMeta(metaData);
-      setAppointments(apptData);
-
-      setFormBranchId((prev) => prev || metaData.branches[0]?.id || "");
-      setFormServiceId((prev) => prev || metaData.services[0]?.id || "");
-    } catch {
-      notify("err", "Không thể tải dữ liệu Spa.");
-    } finally {
-      setLoading(false);
-    }
-  }, [branchId, date, search]);
+        });
+        setAppointments(unwrap<SpaAppointmentItem[]>(apptRes.data));
+      } catch {
+        if (!silent) notify("err", "Không thể tải danh sách lịch hẹn Spa.");
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [branchId, date, search],
+  );
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    void loadMeta();
+  }, [loadMeta]);
+
+  useEffect(() => {
+    void loadAppointments();
+  }, [loadAppointments]);
 
   useEffect(() => {
     if (!socket) return;
-    const onSpaUpdated = () => {
-      void loadData();
+    const onSpaUpdated = (payload?: {
+      action?: string;
+      appointment?: SpaAppointmentItem;
+    }) => {
+      // Nếu socket mang theo object appointment mới -> cập nhật thẳng vào RAM, không cần refetch API
+      if (payload?.appointment?.id && payload.action !== "CREATED") {
+        const incoming = payload.appointment;
+        setAppointments((prev) =>
+          prev.some((a) => a.id === incoming.id)
+            ? prev.map((a) => (a.id === incoming.id ? incoming : a))
+            : prev,
+        );
+        return;
+      }
+      void loadAppointments(true);
     };
     socket.on("spa:updated", onSpaUpdated);
     return () => {
       socket.off("spa:updated", onSpaUpdated);
     };
-  }, [socket, loadData]);
+  }, [socket, loadAppointments]);
 
   useEffect(() => {
     if (!openCreate || !formBranchId || !formScheduledAt || !formServiceId)
@@ -247,7 +273,7 @@ export default function SpaPage() {
     }
     setSubmitting(true);
     try {
-      await api.post("/spa/appointments", {
+      const res = await api.post("/spa/appointments", {
         branchId: formBranchId,
         customerId: selectedCustomer.id,
         petId: selectedPet.id,
@@ -259,12 +285,17 @@ export default function SpaPage() {
         depositAmount: Number(formDeposit) || 0,
         note: formNote.trim() || null,
       });
+      const created = unwrap<SpaAppointmentItem>(res.data);
       notify("ok", "Đã đặt lịch Spa thành công!");
       setOpenCreate(false);
       setSelectedCustomer(null);
       setSelectedPet(null);
       setFormNote("");
-      await loadData();
+      // Cập nhật lạc quan nếu cùng ngày lọc, rồi sync ngầm
+      if (!date && (branchId === "ALL" || branchId === created.branchId)) {
+        setAppointments((prev) => [created, ...prev]);
+      }
+      void loadAppointments(true);
     } catch {
       notify("err", "Không thể tạo lịch hẹn Spa.");
     } finally {
@@ -272,13 +303,28 @@ export default function SpaPage() {
     }
   };
 
+  // OPTIMISTIC UI: Card nhảy cột ngay trong 0ms, lỗi thì rollback
   const handleTransition = async (id: string, nextStatus: SpaStatus) => {
+    if (busyApptId === id) return;
+    const snapshot = appointments;
+
+    setBusyApptId(id);
+    setAppointments((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, status: nextStatus } : a)),
+    );
+
     try {
-      await api.patch(`/spa/appointments/${id}/status`, { status: nextStatus });
+      const res = await api.patch(`/spa/appointments/${id}/status`, {
+        status: nextStatus,
+      });
+      const updated = unwrap<SpaAppointmentItem>(res.data);
+      setAppointments((prev) => prev.map((a) => (a.id === id ? updated : a)));
       notify("ok", "Đã cập nhật tiến trình Spa.");
-      await loadData();
     } catch {
+      setAppointments(snapshot);
       notify("err", "Cập nhật trạng thái thất bại.");
+    } finally {
+      setBusyApptId(null);
     }
   };
 
@@ -305,12 +351,25 @@ export default function SpaPage() {
   };
 
   const handleConfirmDeposit = async (appointmentId: string) => {
+    const snapshot = appointments;
+    setAppointments((prev) =>
+      prev.map((a) =>
+        a.id === appointmentId ? { ...a, depositPaid: true } : a,
+      ),
+    );
+    setQrModal(null);
+
     try {
-      await api.post(`/spa/appointments/${appointmentId}/confirm-deposit`);
+      const res = await api.post(
+        `/spa/appointments/${appointmentId}/confirm-deposit`,
+      );
+      const updated = unwrap<SpaAppointmentItem>(res.data);
+      setAppointments((prev) =>
+        prev.map((a) => (a.id === appointmentId ? updated : a)),
+      );
       notify("ok", "Đã xác nhận thu cọc!");
-      setQrModal(null);
-      await loadData();
     } catch {
+      setAppointments(snapshot);
       notify("err", "Lỗi xác nhận tiền cọc.");
     }
   };
@@ -348,28 +407,35 @@ export default function SpaPage() {
 
   const handleCheckoutSubmit = async () => {
     if (!checkoutTarget) return;
+    const targetId = checkoutTarget.id;
     setSubmitting(true);
     try {
-      const res = await api.post(
-        `/spa/appointments/${checkoutTarget.id}/checkout`,
-        {
-          paymentMethod: payMethod,
-          extraFee: Number(payExtraFee) || 0,
-          discountAmount: Number(payDiscount) || 0,
-          pointsToUse: spaPointsNum,
-        },
-      );
-      const data = unwrap<{ qrUrl: string | null; amountToPay: number }>(
-        res.data,
-      );
+      const res = await api.post(`/spa/appointments/${targetId}/checkout`, {
+        paymentMethod: payMethod,
+        extraFee: Number(payExtraFee) || 0,
+        discountAmount: Number(payDiscount) || 0,
+        pointsToUse: spaPointsNum,
+      });
+      const data = unwrap<{
+        qrUrl: string | null;
+        amountToPay: number;
+        appointment?: SpaAppointmentItem;
+      }>(res.data);
+
+      if (data.appointment) {
+        setAppointments((prev) =>
+          prev.map((a) => (a.id === targetId ? data.appointment! : a)),
+        );
+      }
+
       if (data.qrUrl) {
         setCheckoutQr({ qrUrl: data.qrUrl, amountToPay: data.amountToPay });
         notify("ok", "Đã đẩy hóa đơn sang POS. Quét VietQR để hoàn tất!");
       } else {
-        notify("ok", "Đã thanh toán Spa & xuất hóa đơn POS!");
         setCheckoutTarget(null);
+        notify("ok", "Đã thanh toán Spa & xuất hóa đơn POS!");
       }
-      await loadData();
+      void loadAppointments(true);
     } catch (err: any) {
       notify(
         "err",
@@ -382,13 +448,26 @@ export default function SpaPage() {
 
   const handleConfirmFinalPayment = async () => {
     if (!checkoutTarget) return;
+    const targetId = checkoutTarget.id;
+    const snapshot = appointments;
+
+    setAppointments((prev) =>
+      prev.map((a) => (a.id === targetId ? { ...a, status: "PAID" } : a)),
+    );
+    setCheckoutTarget(null);
+    setCheckoutQr(null);
+
     try {
-      await api.post(`/spa/appointments/${checkoutTarget.id}/confirm-payment`);
+      const res = await api.post(
+        `/spa/appointments/${targetId}/confirm-payment`,
+      );
+      const updated = unwrap<SpaAppointmentItem>(res.data);
+      setAppointments((prev) =>
+        prev.map((a) => (a.id === targetId ? updated : a)),
+      );
       notify("ok", "Đã xác nhận thanh toán thành công!");
-      setCheckoutTarget(null);
-      setCheckoutQr(null);
-      await loadData();
     } catch {
+      setAppointments(snapshot);
       notify("err", "Không thể xác nhận thanh toán.");
     }
   };
@@ -468,7 +547,7 @@ export default function SpaPage() {
 
         <div className="flex flex-wrap items-center gap-2.5">
           <button
-            onClick={() => void loadData()}
+            onClick={() => void loadAppointments()}
             className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#E6DEC8] bg-[#FFFDF9] hover:bg-[#F5EEDB] text-sm font-medium transition cursor-pointer"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
@@ -599,154 +678,160 @@ export default function SpaPage() {
                     Chưa có lịch hẹn ở bước này
                   </div>
                 ) : (
-                  items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="p-3.5 rounded-xl bg-[#FBF7EE] border border-[#E6DEC8] space-y-2.5 hover:border-[#D98218] transition"
-                    >
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-[#D98218]">
-                          {item.code}
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-semibold text-[#2C241B]">
-                          <Clock className="w-3.5 h-3.5 text-[#7A6A58]" />
-                          {formatTimeVn(item.scheduledAt)}
-                        </span>
-                      </div>
+                  items.map((item) => {
+                    const isBusy = busyApptId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className="p-3.5 rounded-xl bg-[#FBF7EE] border border-[#E6DEC8] space-y-2.5 hover:border-[#D98218] transition"
+                      >
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-bold text-[#D98218]">
+                            {item.code}
+                          </span>
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#2C241B]">
+                            <Clock className="w-3.5 h-3.5 text-[#7A6A58]" />
+                            {formatTimeVn(item.scheduledAt)}
+                          </span>
+                        </div>
 
-                      <div>
-                        <div className="font-bold text-sm text-[#2C241B] flex items-center justify-between">
-                          <span>
-                            {item.pet.name} (
-                            {item.pet.species === "CAT" ? "Mèo" : "Chó"} ·{" "}
-                            {item.petWeightSnapshot}kg)
-                          </span>
-                          <span className="text-xs font-normal text-[#7A6A58]">
-                            {item.branch.code}
-                          </span>
-                        </div>
-                        <div className="text-xs text-[#7A6A58]">
-                          Chủ: {item.customer.name} — {item.customer.phone}
-                        </div>
-                      </div>
-
-                      <div className="text-xs bg-[#FFFDF9] p-2 rounded-lg border border-[#E6DEC8]/80 space-y-1">
-                        <div className="font-semibold text-[#2C241B]">
-                          {item.service.name}
-                        </div>
-                        <div className="flex items-center justify-between text-[#7A6A58]">
-                          <span>
-                            Groomer:{" "}
-                            {item.groomer?.fullName || "Chưa phân công"}
-                          </span>
-                          <span className="font-bold text-[#14532D]">
-                            {formatVnd(item.totalAmount)}
-                          </span>
-                        </div>
-                        {item.depositAmount > 0 && (
-                          <div className="flex items-center justify-between pt-1 border-t border-dashed border-[#E6DEC8]">
-                            <span>Cọc: {formatVnd(item.depositAmount)}</span>
-                            <span
-                              className={`font-semibold ${
-                                item.depositPaid
-                                  ? "text-[#14532D]"
-                                  : "text-[#D98218]"
-                              }`}
-                            >
-                              {item.depositPaid
-                                ? "✓ Đã thu cọc"
-                                : "Chờ thu cọc"}
+                        <div>
+                          <div className="font-bold text-sm text-[#2C241B] flex items-center justify-between">
+                            <span>
+                              {item.pet.name} (
+                              {item.pet.species === "CAT" ? "Mèo" : "Chó"} ·{" "}
+                              {item.petWeightSnapshot}kg)
+                            </span>
+                            <span className="text-xs font-normal text-[#7A6A58]">
+                              {item.branch.code}
                             </span>
                           </div>
-                        )}
-                      </div>
+                          <div className="text-xs text-[#7A6A58]">
+                            Chủ: {item.customer.name} — {item.customer.phone}
+                          </div>
+                        </div>
 
-                      {item.note && (
-                        <p className="text-xs italic text-[#7A6A58] bg-amber-50/70 px-2 py-1 rounded">
-                          “{item.note}”
-                        </p>
-                      )}
-
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {item.status === "BOOKED" && (
-                          <>
-                            <button
-                              onClick={() =>
-                                void handleTransition(item.id, "CHECKED_IN")
-                              }
-                              className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#14532D] hover:bg-[#0f3f22] text-white text-xs font-semibold cursor-pointer"
-                            >
-                              <UserCheck className="w-3.5 h-3.5" />
-                              Nhận bé
-                            </button>
-                            {!item.depositPaid && (
-                              <button
-                                onClick={() => void handleOpenDepositQr(item)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#D98218] text-[#D98218] hover:bg-[#D98218]/10 text-xs font-semibold cursor-pointer"
+                        <div className="text-xs bg-[#FFFDF9] p-2 rounded-lg border border-[#E6DEC8]/80 space-y-1">
+                          <div className="font-semibold text-[#2C241B]">
+                            {item.service.name}
+                          </div>
+                          <div className="flex items-center justify-between text-[#7A6A58]">
+                            <span>
+                              Groomer:{" "}
+                              {item.groomer?.fullName || "Chưa phân công"}
+                            </span>
+                            <span className="font-bold text-[#14532D]">
+                              {formatVnd(item.totalAmount)}
+                            </span>
+                          </div>
+                          {item.depositAmount > 0 && (
+                            <div className="flex items-center justify-between pt-1 border-t border-dashed border-[#E6DEC8]">
+                              <span>Cọc: {formatVnd(item.depositAmount)}</span>
+                              <span
+                                className={`font-semibold ${
+                                  item.depositPaid
+                                    ? "text-[#14532D]"
+                                    : "text-[#D98218]"
+                                }`}
                               >
-                                <QrCode className="w-3.5 h-3.5" />
-                                QR Cọc
+                                {item.depositPaid
+                                  ? "✓ Đã thu cọc"
+                                  : "Chờ thu cọc"}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {item.note && (
+                          <p className="text-xs italic text-[#7A6A58] bg-amber-50/70 px-2 py-1 rounded">
+                            “{item.note}”
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {item.status === "BOOKED" && (
+                            <>
+                              <button
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void handleTransition(item.id, "CHECKED_IN")
+                                }
+                                className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#14532D] hover:bg-[#0f3f22] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                              >
+                                <UserCheck className="w-3.5 h-3.5" />
+                                Nhận bé
                               </button>
-                            )}
-                          </>
-                        )}
+                              {!item.depositPaid && (
+                                <button
+                                  onClick={() => void handleOpenDepositQr(item)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#D98218] text-[#D98218] hover:bg-[#D98218]/10 text-xs font-semibold cursor-pointer"
+                                >
+                                  <QrCode className="w-3.5 h-3.5" />
+                                  QR Cọc
+                                </button>
+                              )}
+                            </>
+                          )}
 
-                        {item.status === "CHECKED_IN" && (
-                          <button
-                            onClick={() =>
-                              void handleTransition(item.id, "IN_PROGRESS")
-                            }
-                            className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#D98218] hover:bg-[#B86B11] text-white text-xs font-semibold cursor-pointer"
-                          >
-                            <Play className="w-3.5 h-3.5" />
-                            Bắt đầu làm
-                          </button>
-                        )}
+                          {item.status === "CHECKED_IN" && (
+                            <button
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleTransition(item.id, "IN_PROGRESS")
+                              }
+                              className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#D98218] hover:bg-[#B86B11] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              <Play className="w-3.5 h-3.5" />
+                              Bắt đầu làm
+                            </button>
+                          )}
 
-                        {item.status === "IN_PROGRESS" && (
-                          <button
-                            onClick={() =>
-                              void handleTransition(item.id, "COMPLETED")
-                            }
-                            className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#14532D] hover:bg-[#0f3f22] text-white text-xs font-semibold cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            Hoàn thành
-                          </button>
-                        )}
+                          {item.status === "IN_PROGRESS" && (
+                            <button
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleTransition(item.id, "COMPLETED")
+                              }
+                              className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#14532D] hover:bg-[#0f3f22] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Hoàn thành
+                            </button>
+                          )}
 
-                        {item.status === "COMPLETED" && (
-                          <button
-                            onClick={() => openCheckout(item)}
-                            className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#D98218] hover:bg-[#B86B11] text-white text-xs font-semibold cursor-pointer"
-                          >
-                            <CreditCard className="w-3.5 h-3.5" />
-                            Thanh toán POS
-                          </button>
-                        )}
+                          {item.status === "COMPLETED" && (
+                            <button
+                              onClick={() => openCheckout(item)}
+                              className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#D98218] hover:bg-[#B86B11] text-white text-xs font-semibold cursor-pointer"
+                            >
+                              <CreditCard className="w-3.5 h-3.5" />
+                              Thanh toán POS
+                            </button>
+                          )}
 
-                        {(item.status === "CHECKED_IN" ||
-                          item.status === "IN_PROGRESS" ||
-                          item.status === "COMPLETED") && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openSpaPrint(
-                                item,
-                                item.status === "COMPLETED"
-                                  ? "INVOICE"
-                                  : "CHECKIN_SLIP",
-                              )
-                            }
-                            title="In phiếu 80mm"
-                            className="inline-flex items-center justify-center p-1.5 rounded-lg border border-[#E6DEC8] bg-[#FFFDF9] text-[#2C241B] hover:bg-[#F5EEDB] cursor-pointer"
-                          >
-                            <Printer className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                          {(item.status === "CHECKED_IN" ||
+                            item.status === "IN_PROGRESS" ||
+                            item.status === "COMPLETED") && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openSpaPrint(
+                                  item,
+                                  item.status === "COMPLETED"
+                                    ? "INVOICE"
+                                    : "CHECKIN_SLIP",
+                                )
+                              }
+                              title="In phiếu 80mm"
+                              className="inline-flex items-center justify-center p-1.5 rounded-lg border border-[#E6DEC8] bg-[#FFFDF9] text-[#2C241B] hover:bg-[#F5EEDB] cursor-pointer"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -1134,46 +1219,42 @@ export default function SpaPage() {
                   </select>
                 </div>
 
-                {(checkoutTarget.customer.points ?? 0) > 0 && (
-                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-[#B86B11]">
-                        Đổi điểm Loyalty (Có:{" "}
-                        {checkoutTarget.customer.points ?? 0} điểm)
-                      </span>
-                      {spaMaxPoints > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPayPointsToUse(String(spaMaxPoints))
-                          }
-                          className="font-bold text-[#D98218] underline cursor-pointer"
-                        >
-                          Dùng tối đa ({spaMaxPoints})
-                        </button>
-                      )}
-                    </div>
-                    {(checkoutTarget.customer.points ?? 0) > 0 ? (
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min={0}
-                          max={spaMaxPoints}
-                          value={payPointsToUse}
-                          onChange={(e) => setPayPointsToUse(e.target.value)}
-                          className="flex-1 px-3 py-1.5 rounded-lg border border-amber-300 bg-white font-bold tabular-nums"
-                        />
-                        <span className="font-bold text-[#14532D] shrink-0">
-                          -{formatVnd(spaLoyaltyDiscount)}
-                        </span>
-                      </div>
-                    ) : (
-                      <p className="text-[11px] text-[#7A6A58]">
-                        Khách chưa có điểm tích lũy khả dụng (1 điểm = 1.000đ).
-                      </p>
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#B86B11]">
+                      Đổi điểm Loyalty (Có:{" "}
+                      {checkoutTarget.customer.points ?? 0} điểm)
+                    </span>
+                    {spaMaxPoints > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setPayPointsToUse(String(spaMaxPoints))}
+                        className="font-bold text-[#D98218] underline cursor-pointer"
+                      >
+                        Dùng tối đa ({spaMaxPoints})
+                      </button>
                     )}
                   </div>
-                )}
+                  {(checkoutTarget.customer.points ?? 0) > 0 ? (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={spaMaxPoints}
+                        value={payPointsToUse}
+                        onChange={(e) => setPayPointsToUse(e.target.value)}
+                        className="flex-1 px-3 py-1.5 rounded-lg border border-amber-300 bg-white font-bold tabular-nums"
+                      />
+                      <span className="font-bold text-[#14532D] shrink-0">
+                        -{formatVnd(spaLoyaltyDiscount)}
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[#7A6A58]">
+                      Khách chưa có điểm tích lũy khả dụng (1 điểm = 1.000đ).
+                    </p>
+                  )}
+                </div>
 
                 <div className="p-3 rounded-xl bg-[#14532D]/10 border border-[#14532D]/20 flex items-center justify-between">
                   <span className="font-semibold text-[#14532D]">
@@ -1220,7 +1301,10 @@ export default function SpaPage() {
         editingService={editingService}
         onNotify={notify}
         onClose={() => setServiceModalOpen(false)}
-        onSaved={() => void loadData()}
+        onSaved={() => {
+          void loadMeta();
+          void loadAppointments(true);
+        }}
       />
 
       <ServicePrintModal data={printData} onClose={() => setPrintData(null)} />

@@ -25,7 +25,7 @@ import {
   type ServiceTicketPrintData,
 } from "@/components/services/ServicePrintModal";
 import { CustomerPetPicker } from "../components/CustomerPetPicker";
-import { api, unwrap } from "../lib/api";
+import { api, getErrorMessage, unwrap } from "../lib/api";
 import type {
   BranchItem,
   CustomerSummary,
@@ -73,6 +73,7 @@ export default function HotelPage() {
   const [branches, setBranches] = useState<BranchItem[]>([]);
   const [branchId, setBranchId] = useState<string>("ALL");
   const [loading, setLoading] = useState(true);
+  const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
   const [toast, setToast] = useState<{
     type: "ok" | "err";
     text: string;
@@ -143,24 +144,27 @@ export default function HotelPage() {
     setTimeout(() => setToast(null), 3500);
   };
 
-  const loadOverview = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await api.get("/hotel/rooms", {
-        params: { branchId: branchId === "ALL" ? undefined : branchId },
-      });
-      const data = unwrap<{ rooms: HotelRoomItem[]; branches: BranchItem[] }>(
-        res.data,
-      );
-      setRooms(data.rooms);
-      setBranches(data.branches);
-      setFormBranchId((prev) => prev || data.branches[0]?.id || "");
-    } catch {
-      notify("err", "Không thể tải sơ đồ phòng Pet Hotel.");
-    } finally {
-      setLoading(false);
-    }
-  }, [branchId]);
+  const loadOverview = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      try {
+        const res = await api.get("/hotel/rooms", {
+          params: { branchId: branchId === "ALL" ? undefined : branchId },
+        });
+        const data = unwrap<{ rooms: HotelRoomItem[]; branches: BranchItem[] }>(
+          res.data,
+        );
+        setRooms(data.rooms);
+        setBranches(data.branches);
+        setFormBranchId((prev) => prev || data.branches[0]?.id || "");
+      } catch {
+        if (!silent) notify("err", "Không thể tải sơ đồ phòng Pet Hotel.");
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [branchId],
+  );
 
   const careBooking = useMemo(
     () =>
@@ -176,7 +180,7 @@ export default function HotelPage() {
   useEffect(() => {
     if (!socket) return;
     const onHotelUpdated = () => {
-      void loadOverview();
+      void loadOverview(true);
     };
     socket.on("hotel:updated", onHotelUpdated);
     socket.on("hotel:care_log_added", onHotelUpdated);
@@ -264,40 +268,88 @@ export default function HotelPage() {
       setSelectedPet(null);
       setFeedingInstruction("");
       setBelongings("");
-      await loadOverview();
-    } catch {
-      notify(
-        "err",
-        "Không thể đặt phòng (kiểm tra trùng lịch hoặc cân nặng bé).",
-      );
+      void loadOverview(true);
+    } catch (err) {
+      notify("err", getErrorMessage(err));
     } finally {
       setSubmitting(false);
     }
   };
 
+  // OPTIMISTIC UI: Chuyển phòng RESERVED -> OCCUPIED tức thì
   const handleCheckInReserved = async (bookingId: string) => {
+    if (busyBookingId === bookingId) return;
+    const snapshot = rooms;
+    setBusyBookingId(bookingId);
+    setRooms((prev) =>
+      prev.map((r) =>
+        r.activeBooking?.id === bookingId
+          ? {
+              ...r,
+              occupancyState: "OCCUPIED",
+              activeBooking: { ...r.activeBooking, status: "CHECKED_IN" },
+            }
+          : r,
+      ),
+    );
+
     try {
       await api.post(`/hotel/bookings/${bookingId}/check-in`);
       notify("ok", "Đã Check-in nhận bé!");
-      await loadOverview();
-    } catch {
-      notify("err", "Không thể Check-in (phòng có thể đang bận).");
+      void loadOverview(true);
+    } catch (err) {
+      setRooms(snapshot);
+      notify("err", getErrorMessage(err));
+    } finally {
+      setBusyBookingId(null);
     }
   };
 
+  // OPTIMISTIC UI: Hiện nhật ký chăm sóc tức thì
   const handleAddCareLog = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!careBooking || !logContent.trim()) return;
+    const content = logContent.trim();
+    const bookingId = careBooking.id;
+    const snapshot = rooms;
+    const tempLog = {
+      id: `temp-${Date.now()}`,
+      bookingId,
+      logType,
+      content,
+      loggedAt: new Date().toISOString(),
+      staff: {
+        id: user?.id ?? "me",
+        fullName: user?.fullName ?? "Nhân viên",
+      },
+    };
+
+    setLogContent("");
+    setRooms((prev) =>
+      prev.map((r) =>
+        r.activeBooking?.id === bookingId
+          ? {
+              ...r,
+              activeBooking: {
+                ...r.activeBooking,
+                careLogs: [tempLog, ...r.activeBooking.careLogs],
+              },
+            }
+          : r,
+      ),
+    );
+
     try {
-      await api.post(`/hotel/bookings/${careBooking.id}/care-logs`, {
+      await api.post(`/hotel/bookings/${bookingId}/care-logs`, {
         logType,
-        content: logContent.trim(),
+        content,
       });
-      setLogContent("");
       notify("ok", "Đã lưu nhật ký chăm sóc.");
-      await loadOverview();
-    } catch {
-      notify("err", "Không thể thêm nhật ký.");
+      void loadOverview(true);
+    } catch (err) {
+      setRooms(snapshot);
+      setLogContent(content);
+      notify("err", getErrorMessage(err));
     }
   };
 
@@ -324,13 +376,26 @@ export default function HotelPage() {
   };
 
   const handleConfirmDeposit = async (bookingId: string) => {
+    const snapshot = rooms;
+    setQrModal(null);
+    setRooms((prev) =>
+      prev.map((r) =>
+        r.activeBooking?.id === bookingId
+          ? {
+              ...r,
+              activeBooking: { ...r.activeBooking, depositPaid: true },
+            }
+          : r,
+      ),
+    );
+
     try {
       await api.post(`/hotel/bookings/${bookingId}/confirm-deposit`);
       notify("ok", "Đã xác nhận tiền cọc!");
-      setQrModal(null);
-      await loadOverview();
-    } catch {
-      notify("err", "Lỗi xác nhận tiền cọc.");
+      void loadOverview(true);
+    } catch (err) {
+      setRooms(snapshot);
+      notify("err", getErrorMessage(err));
     }
   };
 
@@ -372,10 +437,11 @@ export default function HotelPage() {
 
   const handleCheckoutSubmit = async () => {
     if (!checkoutBooking) return;
+    const targetBookingId = checkoutBooking.id;
     setSubmitting(true);
     try {
       const res = await api.post(
-        `/hotel/bookings/${checkoutBooking.id}/check-out`,
+        `/hotel/bookings/${targetBookingId}/check-out`,
         {
           paymentMethod: checkoutMethod,
           extraFee: Number(checkoutExtraFee) || 0,
@@ -387,6 +453,7 @@ export default function HotelPage() {
         amountToPay: number;
         actualNights: number;
       }>(res.data);
+
       if (data.qrUrl) {
         setCheckoutQr({
           qrUrl: data.qrUrl,
@@ -395,15 +462,22 @@ export default function HotelPage() {
         });
         notify("ok", "Đã Check-out, vui lòng quét VietQR phần còn lại.");
       } else {
+        setRooms((prev) =>
+          prev.map((r) =>
+            r.activeBooking?.id === targetBookingId
+              ? { ...r, occupancyState: "AVAILABLE", activeBooking: null }
+              : r,
+          ),
+        );
+        setCheckoutBooking(null);
         notify(
           "ok",
           `Check-out thành công (${data.actualNights} đêm) & đã xuất hóa đơn POS!`,
         );
-        setCheckoutBooking(null);
       }
-      await loadOverview();
-    } catch (err: any) {
-      notify("err", err?.response?.data?.message || "Lỗi Check-out.");
+      void loadOverview(true);
+    } catch (err) {
+      notify("err", getErrorMessage(err));
     } finally {
       setSubmitting(false);
     }
@@ -411,14 +485,26 @@ export default function HotelPage() {
 
   const handleConfirmHotelPayment = async () => {
     if (!checkoutBooking) return;
+    const targetBookingId = checkoutBooking.id;
+    const snapshot = rooms;
+
+    setRooms((prev) =>
+      prev.map((r) =>
+        r.activeBooking?.id === targetBookingId
+          ? { ...r, occupancyState: "AVAILABLE", activeBooking: null }
+          : r,
+      ),
+    );
+    setCheckoutBooking(null);
+    setCheckoutQr(null);
+
     try {
-      await api.post(`/hotel/bookings/${checkoutBooking.id}/confirm-payment`);
+      await api.post(`/hotel/bookings/${targetBookingId}/confirm-payment`);
       notify("ok", "Đã xác nhận thanh toán hóa đơn Pet Hotel!");
-      setCheckoutBooking(null);
-      setCheckoutQr(null);
-      await loadOverview();
-    } catch {
-      notify("err", "Không thể xác nhận thanh toán.");
+      void loadOverview(true);
+    } catch (err) {
+      setRooms(snapshot);
+      notify("err", getErrorMessage(err));
     }
   };
 
@@ -585,6 +671,7 @@ export default function HotelPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {rooms.map((room) => {
           const booking = room.activeBooking;
+          const isBusy = Boolean(booking && busyBookingId === booking.id);
           const cardStyle =
             room.occupancyState === "AVAILABLE"
               ? "bg-[#FFFDF9] border-emerald-300"
@@ -718,8 +805,9 @@ export default function HotelPage() {
                 {booking && booking.status === "RESERVED" && (
                   <>
                     <button
+                      disabled={isBusy}
                       onClick={() => void handleCheckInReserved(booking.id)}
-                      className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-xl bg-[#14532D] text-white text-xs font-semibold cursor-pointer"
+                      className="flex-1 inline-flex items-center justify-center gap-1 py-2 rounded-xl bg-[#14532D] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
                     >
                       <LogIn className="w-3.5 h-3.5" />
                       Check-in nhận bé
@@ -1197,48 +1285,44 @@ export default function HotelPage() {
                   </select>
                 </div>
 
-                {(checkoutBooking.customer.points ?? 0) > 0 && (
-                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-[#B86B11]">
-                        Đổi điểm Loyalty (Có:{" "}
-                        {checkoutBooking.customer.points ?? 0} điểm)
-                      </span>
-                      {hotelMaxPoints > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCheckoutPointsToUse(String(hotelMaxPoints))
-                          }
-                          className="font-bold text-[#D98218] underline cursor-pointer"
-                        >
-                          Dùng tối đa ({hotelMaxPoints})
-                        </button>
-                      )}
-                    </div>
-                    {(checkoutBooking.customer.points ?? 0) > 0 ? (
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min={0}
-                          max={hotelMaxPoints}
-                          value={checkoutPointsToUse}
-                          onChange={(e) =>
-                            setCheckoutPointsToUse(e.target.value)
-                          }
-                          className="flex-1 px-3 py-1.5 rounded-lg border border-amber-300 bg-white font-bold tabular-nums"
-                        />
-                        <span className="font-bold text-[#14532D] shrink-0">
-                          -{formatVnd(hotelLoyaltyDiscount)}
-                        </span>
-                      </div>
-                    ) : (
-                      <p className="text-[11px] text-[#7A6A58]">
-                        Khách chưa có điểm tích lũy khả dụng (1 điểm = 1.000đ).
-                      </p>
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#B86B11]">
+                      Đổi điểm Loyalty (Có:{" "}
+                      {checkoutBooking.customer.points ?? 0} điểm)
+                    </span>
+                    {hotelMaxPoints > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCheckoutPointsToUse(String(hotelMaxPoints))
+                        }
+                        className="font-bold text-[#D98218] underline cursor-pointer"
+                      >
+                        Dùng tối đa ({hotelMaxPoints})
+                      </button>
                     )}
                   </div>
-                )}
+                  {(checkoutBooking.customer.points ?? 0) > 0 ? (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        max={hotelMaxPoints}
+                        value={checkoutPointsToUse}
+                        onChange={(e) => setCheckoutPointsToUse(e.target.value)}
+                        className="flex-1 px-3 py-1.5 rounded-lg border border-amber-300 bg-white font-bold tabular-nums"
+                      />
+                      <span className="font-bold text-[#14532D] shrink-0">
+                        -{formatVnd(hotelLoyaltyDiscount)}
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[#7A6A58]">
+                      Khách chưa có điểm tích lũy khả dụng (1 điểm = 1.000đ).
+                    </p>
+                  )}
+                </div>
 
                 <div className="p-3 rounded-xl bg-[#14532D]/10 border border-[#14532D]/20 flex items-center justify-between text-xs">
                   <span className="font-semibold text-[#14532D]">
@@ -1293,7 +1377,7 @@ export default function HotelPage() {
         editingRoom={editingRoom}
         onNotify={notify}
         onClose={() => setRoomModalOpen(false)}
-        onSaved={() => void loadOverview()}
+        onSaved={() => void loadOverview(true)}
       />
 
       <ServicePrintModal data={printData} onClose={() => setPrintData(null)} />
