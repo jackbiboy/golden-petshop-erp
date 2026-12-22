@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import {
   PawPrint,
@@ -23,6 +23,7 @@ import {
   UserCog,
   Calculator,
   KeyRound,
+  RefreshCw,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSocket } from "@/contexts/SocketContext";
@@ -30,6 +31,11 @@ import { useToast } from "@/components/ui/Toast";
 import { formatVnd } from "@/lib/format";
 import type { Role } from "@/types";
 import { ChangePasswordModal } from "./ChangePasswordModal";
+import {
+  applyPwaUpdate,
+  checkPwaUpdateNow,
+  usePwaUpdate,
+} from "@/lib/pwaUpdate";
 
 type NavGroup = "BÁN HÀNG & DỊCH VỤ" | "KHO VẬN" | "QUẢN LÝ";
 
@@ -214,6 +220,38 @@ export function ErpLayout() {
     };
   }, [socket, toast]);
 
+  const { needRefresh, isUpdating, isChecking } = usePwaUpdate();
+  const hasNotifiedUpdateRef = useRef(false);
+
+  useEffect(() => {
+    if (needRefresh && !hasNotifiedUpdateRef.current) {
+      hasNotifiedUpdateRef.current = true;
+      toast.info(
+        "Đã có phiên bản mới!",
+        "Vui lòng hoàn tất phiên việc đang làm rồi bấm nút Cập nhật trên thanh tiêu đề.",
+      );
+    }
+  }, [needRefresh, toast]);
+
+  const handleUpdateButtonClick = async () => {
+    if (needRefresh) {
+      await applyPwaUpdate();
+      return;
+    }
+    const status = await checkPwaUpdateNow();
+    if (status === "UP_TO_DATE") {
+      toast.success("Bạn đang dùng phiên bản mới nhất");
+    } else if (status === "UPDATE_AVAILABLE") {
+      toast.info(
+        "Đang tải bản cập nhật mới...",
+        "Hoàn tất công việc hiện tại rồi bấm Cập nhật khi nút sáng lên.",
+      );
+    } else {
+      toast.info(
+        "Chế độ kiểm tra cập nhật chỉ hoạt động trên bản Production PWA",
+      );
+    }
+  };
   if (!user) return null;
 
   const visibleNavItems = NAV_ITEMS.filter((item) =>
@@ -558,6 +596,39 @@ export function ErpLayout() {
 
           {/* Phải: User đang trực & Trạng thái Socket Real-time */}
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleUpdateButtonClick()}
+              disabled={isUpdating || isChecking}
+              title={
+                needRefresh
+                  ? "Đã có bản cập nhật mới! Hoàn tất việc đang làm rồi bấm để cập nhật."
+                  : "Kiểm tra phiên bản mới"
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer disabled:opacity-70 ${
+                needRefresh
+                  ? "bg-amber-500 hover:bg-amber-600 text-white border-amber-600 shadow-sm ring-2 ring-amber-300/80 animate-pulse"
+                  : "bg-cream-100 hover:bg-cream-200 text-espresso-600 border-cream-200"
+              }`}
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  isUpdating || isChecking ? "animate-spin" : ""
+                }`}
+              />
+              <span className="hidden sm:inline">
+                {isUpdating
+                  ? "Đang cập nhật..."
+                  : needRefresh
+                    ? "Có bản mới • Cập nhật"
+                    : isChecking
+                      ? "Đang kiểm tra..."
+                      : "Kiểm tra bản mới"}
+              </span>
+              <span className="sm:hidden">
+                {isUpdating ? "..." : needRefresh ? "Cập nhật" : "Update"}
+              </span>
+            </button>
             <div className="hidden md:flex items-center gap-2 px-3 py-1 rounded-full bg-cream-100 border border-cream-200 text-xs">
               <span className="font-semibold text-espresso-900">
                 {user.fullName}
