@@ -1,8 +1,9 @@
 import type { Request, Response } from "express";
 import { getAuthCookieOptions } from "../../config/security";
 import { AUTH_COOKIE_NAME } from "../../middlewares/auth.middleware";
+import { AppError } from "../../utils/appError";
 import { asyncHandler } from "../../utils/asyncHandler";
-import { loginSchema } from "./auth.schema";
+import { changePasswordSchema, loginSchema } from "./auth.schema";
 import { authService } from "./auth.service";
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
@@ -37,6 +38,20 @@ export const authController = {
     res.json({
       success: true,
       data: { user: req.user },
+    });
+  }),
+
+  changePassword: asyncHandler(async (req: Request, res: Response) => {
+    if (!req.user) {
+      throw new AppError("Chưa xác thực người dùng", 401, "UNAUTHORIZED");
+    }
+
+    const validatedData = changePasswordSchema.parse(req.body);
+    await authService.changePassword(req.user.id, validatedData, req.ip);
+
+    res.json({
+      success: true,
+      message: "Đổi mật khẩu thành công",
     });
   }),
 };

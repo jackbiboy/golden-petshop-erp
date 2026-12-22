@@ -1,55 +1,58 @@
-name: CI — Golden Petshop ERP & POS
+name: Golden Petshop CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   pull_request:
-    branches: [main, master]
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  backend-check:
-    name: API · Prisma, TypeCheck & Vitest
+  api-check:
+    name: Backend API (Prisma + TSC + Vitest)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: apps/api
-
     env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/golden_petshop
-      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/golden_petshop
+      NODE_ENV: test
+      PORT: 4000
+      CLIENT_URL: http://localhost:5173
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/golden_petshop_test
+      JWT_SECRET: ci-test-jwt-secret-key-2026-min-16-chars
+      JWT_EXPIRES_IN: 7d
+      ATTENDANCE_QR_SECRET: ci-test-qr-secret-key-2026-min-16-chars
+      ALLOWED_BRANCH_IPS: 127.0.0.1,::1
+      VIETQR_WEBHOOK_SECRET: ci-test-vietqr-secret-2026
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/api/package-lock.json
 
-      - name: Install API dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          elif [ -f ../../package-lock.json ]; then
-            npm ci --prefix ../..
-          else
-            npm install
-          fi
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Validate Prisma schema & generate client
-        run: |
-          npx prisma validate
-          npx prisma generate
+      - name: Generate Prisma Client
+        run: npx prisma generate
 
-      - name: TypeScript type check
+      - name: TypeScript typecheck
         run: npx tsc --noEmit
 
-      - name: Run unit tests (Vitest)
+      - name: Run Vitest suite
         run: npm test
 
-  frontend-check:
-    name: Web · TypeCheck & Vite Build
+  web-check:
+    name: Frontend Web (oxlint + TSC + Vite Build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -59,20 +62,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/web/package-lock.json
 
-      - name: Install Web dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          elif [ -f ../../package-lock.json ]; then
-            npm ci --prefix ../..
-          else
-            npm install
-          fi
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Build Frontend (tsc -b && vite build)
+      - name: Lint with oxlint
+        run: npm run lint
+
+      - name: Typecheck & Production Build
         run: npm run build

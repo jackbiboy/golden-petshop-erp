@@ -117,6 +117,19 @@ const ACTION_BADGE_MAP: Record<string, { label: string; className: string }> = {
     label: "Cập nhật chi nhánh / IP",
     className: "bg-amber-50 text-amber-700 border-amber-200",
   },
+
+  CHANGE_OWN_PASSWORD: {
+    label: "Tự đổi mật khẩu",
+    className: "bg-cream-100 text-espresso-700 border-cream-300",
+  },
+  SHIFT_OPEN: {
+    label: "Mở ca Thu ngân",
+    className: "bg-sage-50 text-sage-700 border-sage-600/20",
+  },
+  SHIFT_CLOSE: {
+    label: "Chốt ca Thu ngân",
+    className: "bg-amber-100 text-amber-800 border-amber-300",
+  },
 };
 
 function summarizeDetails(details: Record<string, unknown> | null): string {
@@ -148,6 +161,12 @@ function summarizeDetails(details: Record<string, unknown> | null): string {
   if (typeof details.reason === "string")
     parts.push(`Lý do: ${details.reason}`);
   if (typeof details.note === "string") parts.push(`Ghi chú: ${details.note}`);
+  if (typeof details.username === "string")
+    parts.push(`Tài khoản: @${details.username}`);
+  if (typeof details.openingCash === "number")
+    parts.push(`Đầu ca: ${formatVnd(details.openingCash)}`);
+  if (typeof details.actualCash === "number")
+    parts.push(`Thực kiểm: ${formatVnd(details.actualCash)}`);
 
   if (parts.length === 0) {
     return JSON.stringify(details).slice(0, 110);

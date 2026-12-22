@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { io, type Socket } from "socket.io-client";
-import { API_ORIGIN } from "@/lib/api";
+import { API_ORIGIN, getStoredAccessToken } from "@/lib/api";
 import { useAuth } from "./AuthContext";
 
 interface SocketContextValue {
@@ -39,6 +39,9 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     const branchCode = user.branch.code;
     const s = io(API_ORIGIN, {
       withCredentials: true,
+      auth: (cb) => {
+        cb({ token: getStoredAccessToken() ?? undefined });
+      },
       transports: ["websocket", "polling"],
       autoConnect: true,
     });
@@ -54,14 +57,21 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       setJoinedBranchCode(null);
     };
 
+    const handleConnectError = () => {
+      setIsConnected(false);
+      setJoinedBranchCode(null);
+    };
+
     s.on("connect", handleConnect);
     s.on("disconnect", handleDisconnect);
+    s.on("connect_error", handleConnectError);
 
     setSocket(s);
 
     return () => {
       s.off("connect", handleConnect);
       s.off("disconnect", handleDisconnect);
+      s.off("connect_error", handleConnectError);
       s.disconnect();
     };
   }, [user?.id, user?.branch?.code]);

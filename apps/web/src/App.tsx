@@ -35,6 +35,9 @@ const AuditLogsPage = lazy(() =>
 const AdminPage = lazy(() =>
   import("@/pages/AdminPage").then((m) => ({ default: m.AdminPage })),
 );
+const ShiftsPage = lazy(() =>
+  import("@/pages/ShiftsPage").then((m) => ({ default: m.ShiftsPage })),
+);
 
 function RouteLoadingFallback() {
   return (
@@ -88,6 +91,7 @@ export function App() {
                   <Route path="/hotel" element={<HotelPage />} />
                   <Route path="/audit-logs" element={<AuditLogsPage />} />
                   <Route path="/admin" element={<AdminPage />} />
+                  <Route path="/shifts" element={<ShiftsPage />} />
                 </Route>
                 <Route path="*" element={<Navigate to="/pos" replace />} />
               </Routes>

@@ -21,12 +21,15 @@ import {
   BedDouble,
   ScrollText,
   UserCog,
+  Calculator,
+  KeyRound,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSocket } from "@/contexts/SocketContext";
 import { useToast } from "@/components/ui/Toast";
 import { formatVnd } from "@/lib/format";
 import type { Role } from "@/types";
+import { ChangePasswordModal } from "./ChangePasswordModal";
 
 type NavGroup = "BÁN HÀNG & DỊCH VỤ" | "KHO VẬN" | "QUẢN LÝ";
 
@@ -71,6 +74,14 @@ const NAV_ITEMS: NavItem[] = [
     label: "Pet Hotel",
     sublabel: "Sơ đồ chuồng & Lưu trú",
     icon: BedDouble,
+    roles: ["ADMIN", "ACCOUNTANT", "MANAGER", "STAFF"],
+    group: "BÁN HÀNG & DỊCH VỤ",
+  },
+  {
+    to: "/shifts",
+    label: "Chốt ca Thu ngân",
+    sublabel: "Mở ca, Kết két & Giao ca",
+    icon: Calculator,
     roles: ["ADMIN", "ACCOUNTANT", "MANAGER", "STAFF"],
     group: "BÁN HÀNG & DỊCH VỤ",
   },
@@ -140,6 +151,8 @@ export function ErpLayout() {
   const location = useLocation();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [changePwdOpen, setChangePwdOpen] = useState(false);
+
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === "true";
@@ -425,7 +438,14 @@ export function ErpLayout() {
                 {user.role}
               </span>
             </div>
-
+            <button
+              type="button"
+              onClick={() => setChangePwdOpen(true)}
+              className="w-full py-2 px-3 rounded-xl bg-surface hover:bg-amber-50 border border-cream-200 hover:border-amber-300 text-espresso-700 hover:text-amber-800 text-xs font-semibold transition flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              Đổi mật khẩu
+            </button>
             <button
               type="button"
               onClick={() => logout()}
@@ -443,6 +463,14 @@ export function ErpLayout() {
             >
               {user.fullName.trim().slice(0, 1).toUpperCase()}
             </div>
+            <button
+              type="button"
+              onClick={() => setChangePwdOpen(true)}
+              title="Đổi mật khẩu"
+              className="w-full py-2 rounded-xl bg-surface hover:bg-amber-50 border border-cream-200 hover:border-amber-300 text-espresso-700 hover:text-amber-800 flex items-center justify-center transition cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() => logout()}
@@ -566,6 +594,10 @@ export function ErpLayout() {
           <Outlet />
         </main>
       </div>
+      <ChangePasswordModal
+        open={changePwdOpen}
+        onClose={() => setChangePwdOpen(false)}
+      />
     </div>
   );
 }
