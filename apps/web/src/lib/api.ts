@@ -1,6 +1,6 @@
 import axios from "axios";
 
-// Lấy origin sạch (bỏ dấu / dư và bỏ /api nếu lỡ điền vào VITE_API_URL)
+// Origin thật của Backend (dùng cho Socket.io và REST mặc định)
 export const API_ORIGIN = (
   import.meta.env.VITE_API_URL || "http://localhost:4000"
 )
@@ -10,13 +10,47 @@ export const API_ORIGIN = (
 
 export const API_BASE_URL = API_ORIGIN;
 
+const TOKEN_STORAGE_KEY = "gp_access_token";
+
+export function getStoredAccessToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredAccessToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn storage ở chế độ ẩn danh đặc biệt
+  }
+}
+
+const useSameOriginProxy =
+  import.meta.env.PROD && import.meta.env.VITE_API_PROXY === "true";
+
 export const api = axios.create({
-  baseURL: `${API_ORIGIN}/api`,
+  baseURL: useSameOriginProxy ? "/api" : `${API_ORIGIN}/api`,
   withCredentials: true,
   headers: {
     "Content-Type": "application/json",
   },
-  timeout: 15000,
+  timeout: 20000,
+});
+
+// Tự động đính kèm Bearer token (fallback cho Safari iOS PWA chặn cross-site cookie)
+api.interceptors.request.use((config) => {
+  const token = getStoredAccessToken();
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
 });
 
 export interface ApiEnvelope<T> {

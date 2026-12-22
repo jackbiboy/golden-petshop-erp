@@ -96,3 +96,35 @@
     color: #000000 !important;
   }
 }
+
+/* In chứng từ ERP khổ A5 (Phiếu Nhập kho NK-... / Phiếu Đổi Trả TH-...) */
+#erp-voucher-print-portal {
+  display: none;
+}
+
+@page erp-a5 {
+  size: A5 portrait;
+  margin: 8mm;
+}
+
+@media print {
+  body.printing-erp-voucher {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body.printing-erp-voucher > *:not(#erp-voucher-print-portal) {
+    display: none !important;
+  }
+
+  body.printing-erp-voucher > #erp-voucher-print-portal {
+    display: block !important;
+    page: erp-a5;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}

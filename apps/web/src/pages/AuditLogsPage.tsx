@@ -105,6 +105,18 @@ const ACTION_BADGE_MAP: Record<string, { label: string; className: string }> = {
     label: "Reset thiết bị chấm công",
     className: "bg-terracotta-50 text-terracotta-700 border-terracotta-600/25",
   },
+  ADMIN_USER_CREATE: {
+    label: "Tạo tài khoản nhân sự",
+    className: "bg-amber-100 text-amber-800 border-amber-300",
+  },
+  ADMIN_USER_UPDATE: {
+    label: "Cập nhật nhân sự",
+    className: "bg-amber-50 text-amber-700 border-amber-200",
+  },
+  ADMIN_BRANCH_UPDATE: {
+    label: "Cập nhật chi nhánh / IP",
+    className: "bg-amber-50 text-amber-700 border-amber-200",
+  },
 };
 
 function summarizeDetails(details: Record<string, unknown> | null): string {

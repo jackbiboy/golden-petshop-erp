@@ -19,6 +19,7 @@ import {
   Search,
   ShieldCheck,
   X,
+  Printer,
 } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
 import { formatDate, formatDateTime, formatVnd } from "@/lib/format";
@@ -30,6 +31,10 @@ import type {
   OrderReturnRecord,
   PaymentMethod,
 } from "@/types";
+import {
+  ErpVoucherPrintModal,
+  type ErpVoucherPrintPayload,
+} from "@/components/print/ErpVoucherPrintModal";
 
 interface PosReturnModalProps {
   open: boolean;
@@ -106,6 +111,9 @@ export function PosReturnModal({
       setLoadingHistory(false);
     }
   }, [toast]);
+
+  const [printVoucher, setPrintVoucher] =
+    useState<ErpVoucherPrintPayload | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -323,6 +331,7 @@ export function PosReturnModal({
         `Hoàn ${formatVnd(created.refundAmount)} • Đã cộng lại tồn kho FEFO`,
       );
 
+      setPrintVoucher({ type: "ORDER_RETURN", data: created });
       setApproverPassword("");
       setReason("");
       setLookupData(null);
@@ -834,6 +843,16 @@ export function PosReturnModal({
                       <span className="text-sm font-bold text-terracotta-700 tabular-nums">
                         Hoàn {formatVnd(ret.refundAmount)} ({ret.refundMethod})
                       </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPrintVoucher({ type: "ORDER_RETURN", data: ret })
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[11px] font-semibold text-amber-800 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        In phiếu
+                      </button>
                     </div>
 
                     <p className="text-espresso-700">
@@ -864,6 +883,10 @@ export function PosReturnModal({
           )}
         </div>
       </div>
+      <ErpVoucherPrintModal
+        voucher={printVoucher}
+        onClose={() => setPrintVoucher(null)}
+      />
     </div>
   );
 }

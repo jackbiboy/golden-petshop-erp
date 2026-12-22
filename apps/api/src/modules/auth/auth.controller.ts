@@ -20,7 +20,7 @@ export const authController = {
     res.json({
       success: true,
       message: "Đăng nhập thành công",
-      data: { user },
+      data: { user, token },
     });
   }),
 

@@ -12,9 +12,20 @@ interface JwtPayload {
   role: string;
 }
 
+function extractBearerToken(authHeader?: string): string | undefined {
+  if (!authHeader) return undefined;
+  const [scheme, value] = authHeader.split(" ");
+  if (scheme?.toLowerCase() !== "bearer" || !value?.trim()) {
+    return undefined;
+  }
+  return value.trim();
+}
+
 export const requireAuth = asyncHandler(
   async (req: Request, _res: Response, next: NextFunction) => {
-    const token = req.cookies?.[AUTH_COOKIE_NAME] as string | undefined;
+    const bearerToken = extractBearerToken(req.headers.authorization);
+    const cookieToken = req.cookies?.[AUTH_COOKIE_NAME] as string | undefined;
+    const token = bearerToken || cookieToken;
 
     if (!token) {
       throw new AppError(

@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  Printer,
 } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
 import { formatDate, formatDateTime, formatVnd } from "@/lib/format";
@@ -26,7 +27,10 @@ import type {
   StockReceiptRecord,
   StocktakeBatchesResponse,
 } from "@/types";
-
+import {
+  ErpVoucherPrintModal,
+  type ErpVoucherPrintPayload,
+} from "@/components/print/ErpVoucherPrintModal";
 interface StockInPanelProps {
   catalog: Product[];
   onStockInSuccess: () => void;
@@ -71,6 +75,9 @@ export function StockInPanel({ catalog, onStockInSuccess }: StockInPanelProps) {
   const [receipts, setReceipts] = useState<StockReceiptRecord[]>([]);
   const [loadingReceipts, setLoadingReceipts] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+
+  const [printVoucher, setPrintVoucher] =
+    useState<ErpVoucherPrintPayload | null>(null);
 
   const loadData = useCallback(async () => {
     setLoadingReceipts(true);
@@ -179,6 +186,7 @@ export function StockInPanel({ catalog, onStockInSuccess }: StockInPanelProps) {
         `Đã nhập kho phiếu ${created.code}`,
         `Tổng giá trị nhập: ${formatVnd(created.totalCost)}`,
       );
+      setPrintVoucher({ type: "STOCK_IN", data: created });
       setDraftRows([]);
       setSupplierName("");
       setNote("");
@@ -543,6 +551,16 @@ export function StockInPanel({ catalog, onStockInSuccess }: StockInPanelProps) {
                       >
                         {isOpen ? "Thu gọn" : `Xem ${rec.items.length} lô nhập`}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPrintVoucher({ type: "STOCK_IN", data: rec })
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-xs font-semibold text-amber-800 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        In phiếu
+                      </button>
                     </div>
                   </div>
 
@@ -599,6 +617,11 @@ export function StockInPanel({ catalog, onStockInSuccess }: StockInPanelProps) {
           </div>
         )}
       </div>
+
+      <ErpVoucherPrintModal
+        voucher={printVoucher}
+        onClose={() => setPrintVoucher(null)}
+      />
     </div>
   );
 }

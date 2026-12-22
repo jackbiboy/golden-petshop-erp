@@ -14,6 +14,7 @@ import { reportsRouter } from "./modules/reports/reports.routes";
 import spaRoutes from "./modules/spa/spa.routes";
 import hotelRoutes from "./modules/hotel/hotel.routes";
 import auditLogRoutes from "./modules/audit-logs/audit-log.routes";
+import adminRoutes from "./modules/admin/admin.routes";
 
 const app = express();
 
@@ -73,6 +74,8 @@ app.use("/api/reports", reportsRouter);
 app.use("/api/audit-logs", auditLogRoutes);
 app.use("/api/spa", spaRoutes);
 app.use("/api/hotel", hotelRoutes);
+app.use("/api/audit-logs", auditLogRoutes);
+app.use("/api/admin", adminRoutes);
 
 // 404 Handler cho API không tồn tại
 app.use((req: Request, res: Response) => {

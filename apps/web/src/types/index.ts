@@ -396,3 +396,33 @@ export interface AuditLogListResponse {
     }>;
   };
 }
+
+// ==========================================
+// PHASE 4: QUẢN TRỊ NHÂN SỰ & CHI NHÁNH
+// ==========================================
+
+export interface AdminBranch {
+  id: string;
+  code: string;
+  name: string;
+  address: string;
+  allowedPublicIp: string | null;
+  createdAt: string;
+  _count: {
+    users: number;
+  };
+}
+
+export interface AdminUser {
+  id: string;
+  username: string;
+  fullName: string;
+  phone: string | null;
+  role: Role;
+  baseSalary: number;
+  branchId: string | null;
+  trustedDeviceId: string | null;
+  trustedDeviceName: string | null;
+  createdAt: string;
+  branch: Branch | null;
+}

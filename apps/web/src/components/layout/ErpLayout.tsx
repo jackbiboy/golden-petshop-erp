@@ -20,6 +20,7 @@ import {
   Scissors,
   BedDouble,
   ScrollText,
+  UserCog,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSocket } from "@/contexts/SocketContext";
@@ -111,6 +112,14 @@ const NAV_ITEMS: NavItem[] = [
     sublabel: "Truy vết thao tác & Tồn kho",
     icon: ScrollText,
     roles: ["ADMIN", "ACCOUNTANT"],
+    group: "QUẢN LÝ",
+  },
+  {
+    to: "/admin",
+    label: "Nhân sự & Chi nhánh",
+    sublabel: "Tài khoản, Lương & IP Wi-Fi",
+    icon: UserCog,
+    roles: ["ADMIN"],
     group: "QUẢN LÝ",
   },
 ];

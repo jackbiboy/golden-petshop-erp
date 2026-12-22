@@ -6,7 +6,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
+import {
+  api,
+  getErrorMessage,
+  setStoredAccessToken,
+  unwrap,
+  type ApiEnvelope,
+} from "@/lib/api";
 import type { User } from "@/types";
 
 interface AuthContextValue {
@@ -32,6 +38,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(unwrapped.user);
       return unwrapped.user;
     } catch {
+      setStoredAccessToken(null);
       setUser(null);
       return null;
     }
@@ -50,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const unwrapped = unwrap(data);
         if (mounted) setUser(unwrapped.user);
       } catch {
+        setStoredAccessToken(null);
         if (mounted) setUser(null);
       } finally {
         if (mounted) setIsLoading(false);
@@ -64,14 +72,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (username: string, password: string): Promise<User> => {
       try {
-        const { data } = await api.post<ApiEnvelope<{ user?: User }>>(
-          "/auth/login",
-          {
-            username: username.trim(),
-            password,
-          },
-        );
+        const { data } = await api.post<
+          ApiEnvelope<{ user?: User; token?: string }>
+        >("/auth/login", {
+          username: username.trim(),
+          password,
+        });
         const unwrapped = unwrap(data);
+
+        if (unwrapped?.token) {
+          setStoredAccessToken(unwrapped.token);
+        }
 
         if (unwrapped?.user?.branch) {
           setUser(unwrapped.user);
@@ -86,6 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         return me;
       } catch (err) {
+        setStoredAccessToken(null);
         throw new Error(
           getErrorMessage(err, "Tên đăng nhập hoặc mật khẩu không đúng"),
         );
@@ -97,7 +109,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     try {
       await api.post("/auth/logout");
+    } catch {
+      // Bỏ qua lỗi mạng khi đăng xuất
     } finally {
+      setStoredAccessToken(null);
       setUser(null);
     }
   }, []);
