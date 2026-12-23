@@ -20,6 +20,8 @@ import {
 } from "../services/reports.api";
 import { useAuth } from "../contexts/AuthContext";
 import { useSocket } from "../contexts/SocketContext";
+import { useToast } from "@/components/ui/Toast";
+import { notifyCsvExportResult } from "@/lib/csv";
 
 const PAYMENT_LABELS: Record<string, { label: string; color: string }> = {
   CASH: { label: "Tiền mặt", color: "bg-emerald-500" },
@@ -39,6 +41,7 @@ function getVnDateStr(offsetDays = 0): string {
 }
 
 export const DashboardPage: React.FC = () => {
+  const toast = useToast();
   const { user } = useAuth();
   const { socket } = useSocket();
   const canSeeProfit = user?.role !== "STAFF";
@@ -106,7 +109,7 @@ export const DashboardPage: React.FC = () => {
     }
   };
 
-  const handleExportRevenue = () => {
+  const handleExportRevenue = async () => {
     if (!data) return;
     const headers = canSeeProfit
       ? ["Ngày", "Số đơn hàng", "Doanh thu (VNĐ)", "Lợi nhuận gộp (VNĐ)"]
@@ -117,10 +120,15 @@ export const DashboardPage: React.FC = () => {
         ? [d.date, d.orders, d.revenue, d.profit ?? 0]
         : [d.date, d.orders, d.revenue],
     );
-    exportToCsv(
+    const result = await exportToCsv(
       `GoldenPetshop_BaoCaoDoanhThu_${from}_${to}.csv`,
       headers,
       rows,
+    );
+    notifyCsvExportResult(
+      toast,
+      result,
+      `Báo cáo doanh thu (${rows.length} ngày)`,
     );
   };
 

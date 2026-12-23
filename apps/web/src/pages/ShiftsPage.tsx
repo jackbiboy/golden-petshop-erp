@@ -30,7 +30,7 @@ import type {
   LastClosedShiftSummary,
   CashTransactionType,
 } from "@/types/shift";
-import { exportToCsv } from "@/lib/csv";
+import { exportToCsv, notifyCsvExportResult } from "@/lib/csv";
 
 export function ShiftsPage() {
   const { user } = useAuth();
@@ -259,7 +259,7 @@ export function ShiftsPage() {
     }
   };
 
-  const handleExportShiftsCsv = () => {
+  const handleExportShiftsCsv = async () => {
     if (history.length === 0) {
       toast.warning("Chưa có dữ liệu lịch sử ca để xuất CSV");
       return;
@@ -315,8 +315,12 @@ export function ShiftsPage() {
       s.closingNote ?? "",
     ]);
     const todayStr = new Date().toISOString().slice(0, 10);
-    exportToCsv(`golden-petshop-shifts-${todayStr}.csv`, headers, rows);
-    toast.success(`Đã xuất CSV ${history.length} ca làm việc`);
+    const result = await exportToCsv(
+      `golden-petshop-shifts-${todayStr}.csv`,
+      headers,
+      rows,
+    );
+    notifyCsvExportResult(toast, result, `Ca làm việc (${history.length} ca)`);
   };
 
   const parsedActualCash =

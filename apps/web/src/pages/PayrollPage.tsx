@@ -19,8 +19,11 @@ import {
   reportsApi,
 } from "../services/reports.api";
 import { useAuth } from "../contexts/AuthContext";
+import { useToast } from "@/components/ui/Toast";
+import { notifyCsvExportResult } from "@/lib/csv";
 
 export const PayrollPage: React.FC = () => {
+  const toast = useToast();
   const { user } = useAuth();
   const canFilterBranch = user?.role === "ADMIN" || user?.role === "ACCOUNTANT";
 
@@ -51,7 +54,7 @@ export const PayrollPage: React.FC = () => {
     fetchPayroll();
   }, [month, branchId]);
 
-  const handleExportPayroll = () => {
+  const handleExportPayroll = async () => {
     if (!data) return;
     const headers = [
       "Nhân viên",
@@ -83,7 +86,16 @@ export const PayrollPage: React.FC = () => {
       r.penaltyDeduction,
       r.estimatedSalary,
     ]);
-    exportToCsv(`GoldenPetshop_BangLuong_${month}.csv`, headers, rows);
+    const result = await exportToCsv(
+      `GoldenPetshop_BangLuong_${month}.csv`,
+      headers,
+      rows,
+    );
+    notifyCsvExportResult(
+      toast,
+      result,
+      `Bảng lương tháng ${month} (${rows.length} nhân viên)`,
+    );
   };
 
   return (

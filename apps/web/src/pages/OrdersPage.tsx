@@ -16,7 +16,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
-import { exportToCsv } from "@/lib/csv";
+import { exportToCsv, notifyCsvExportResult } from "@/lib/csv";
 import { formatDateTime, formatVnd } from "@/lib/format";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSocket } from "@/contexts/SocketContext";
@@ -289,8 +289,16 @@ export function OrdersPage() {
       ]);
 
       const todayStr = new Date().toISOString().slice(0, 10);
-      exportToCsv(`golden-petshop-orders-${todayStr}.csv`, headers, csvRows);
-      toast.success(`Đã xuất CSV ${rowsData.length} hóa đơn`);
+      const result = await exportToCsv(
+        `golden-petshop-orders-${todayStr}.csv`,
+        headers,
+        csvRows,
+      );
+      notifyCsvExportResult(
+        toast,
+        result,
+        `Hóa đơn (${rowsData.length} hóa đơn)`,
+      );
     } catch (err) {
       toast.error("Xuất CSV thất bại", getErrorMessage(err));
     } finally {

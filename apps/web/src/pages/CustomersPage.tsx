@@ -33,6 +33,7 @@ import { exportToCsv, formatVnd } from "../services/reports.api";
 import { useAuth } from "../contexts/AuthContext";
 import { useToast } from "../components/ui/Toast";
 import { api } from "../lib/api";
+import { notifyCsvExportResult } from "@/lib/csv";
 
 const PRESET_TAGS = [
   "Khách sỉ",
@@ -305,7 +306,7 @@ export const CustomersPage: React.FC = () => {
     }
   };
 
-  const handleExportCustomers = () => {
+  const handleExportCustomers = async () => {
     const headers = [
       "Xưng hô",
       "Tên khách hàng",
@@ -326,7 +327,12 @@ export const CustomersPage: React.FC = () => {
       c.totalSpent,
       c.tags.join(" | "),
     ]);
-    exportToCsv("GoldenPetshop_KhachHang_CRM.csv", headers, rows);
+    const result = await exportToCsv(
+      "GoldenPetshop_KhachHang_CRM.csv",
+      headers,
+      rows,
+    );
+    notifyCsvExportResult(toast, result, `${rows.length} khách hàng CRM`);
   };
 
   const reminderBadgeCount =
