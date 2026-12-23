@@ -35,5 +35,10 @@ router.get("/current", shiftsController.getCurrent);
 router.get("/", shiftsController.list);
 router.post("/open", requireShiftCashierRole, shiftsController.open);
 router.post("/:id/close", requireShiftCashierRole, shiftsController.close);
+router.post(
+  "/:id/transactions",
+  requireShiftCashierRole,
+  shiftsController.addTransaction,
+);
 
 export default router;

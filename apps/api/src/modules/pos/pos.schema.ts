@@ -82,8 +82,46 @@ export const listOrderReturnsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional().default(30),
 });
 
+export const listOrdersQuerySchema = z.object({
+  branchId: z.string().uuid("branchId không hợp lệ").optional(),
+  search: z
+    .string()
+    .trim()
+    .max(100, "Từ khóa tìm kiếm tối đa 100 ký tự")
+    .optional(),
+  orderType: z.enum(["RETAIL", "SPA", "HOTEL"]).optional(),
+  paymentStatus: z.enum(["PENDING", "PAID", "CANCELLED"]).optional(),
+  paymentMethod: z.enum(["CASH", "VIETQR", "BANK_TRANSFER", "MPOS"]).optional(),
+  from: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày bắt đầu phải có dạng YYYY-MM-DD")
+    .optional(),
+  to: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày kết thúc phải có dạng YYYY-MM-DD")
+    .optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+export const cancelPendingOrderSchema = z.object({
+  reason: z
+    .string("Vui lòng nhập lý do hủy đơn")
+    .trim()
+    .min(3, "Lý do hủy đơn tối thiểu 3 ký tự")
+    .max(300, "Lý do hủy đơn tối đa 300 ký tự"),
+});
+
+export const switchOrderPaymentSchema = z.object({
+  paymentMethod: z.enum(["CASH", "MPOS", "BANK_TRANSFER"]),
+  note: z.string().trim().max(300, "Ghi chú tối đa 300 ký tự").optional(),
+});
+
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
 export type VietqrWebhookInput = z.infer<typeof vietqrWebhookSchema>;
 export type LookupOrderQuery = z.infer<typeof lookupOrderQuerySchema>;
 export type CreateOrderReturnInput = z.infer<typeof createOrderReturnSchema>;
 export type ListOrderReturnsQuery = z.infer<typeof listOrderReturnsQuerySchema>;
+export type ListOrdersQuery = z.infer<typeof listOrdersQuerySchema>;
+export type CancelPendingOrderInput = z.infer<typeof cancelPendingOrderSchema>;
+export type SwitchOrderPaymentInput = z.infer<typeof switchOrderPaymentSchema>;

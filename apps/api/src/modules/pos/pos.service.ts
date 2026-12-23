@@ -1,4 +1,4 @@
-import type { Role } from "@prisma/client";
+import type { Prisma, Role } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { prisma } from "../../config/prisma";
 import { AppError } from "../../utils/appError";
@@ -7,9 +7,12 @@ import {
   redeemCustomerPointsAtomic,
 } from "../../utils/loyalty";
 import type {
+  CancelPendingOrderInput,
   CreateOrderInput,
   CreateOrderReturnInput,
   ListOrderReturnsQuery,
+  ListOrdersQuery,
+  SwitchOrderPaymentInput,
 } from "./pos.schema";
 
 interface PosAuthContext {
@@ -126,6 +129,8 @@ export const posService = {
       const batchDeductions: Array<{
         productId: string;
         sku: string;
+        batchId: string;
+        branchInventoryId: string;
         batchCode: string;
         expiryDate: Date | null;
         deductedQty: number;
@@ -195,6 +200,8 @@ export const posService = {
           batchDeductions.push({
             productId: product.id,
             sku: product.sku,
+            batchId: inv.batchId,
+            branchInventoryId: inv.id,
             batchCode: inv.batch.batchCode,
             expiryDate: inv.batch.expiryDate,
             deductedQty: deductQty,
@@ -240,6 +247,7 @@ export const posService = {
           shippingProvider: input.shippingProvider ?? null,
           paymentMethod: input.paymentMethod,
           paymentStatus: initialPaymentStatus,
+          paidAt: initialPaymentStatus === "PAID" ? new Date() : null,
           items: {
             create: orderItemsData,
           },
@@ -305,34 +313,480 @@ export const posService = {
     };
   },
 
-  async listOrders(auth: PosAuthContext, branchId?: string) {
+  async listOrders(query: ListOrdersQuery, auth: PosAuthContext) {
     const targetBranchId =
       auth.role === "ADMIN" || auth.role === "ACCOUNTANT"
-        ? (branchId ?? undefined)
+        ? (query.branchId ?? undefined)
         : (auth.userBranchId ?? undefined);
 
-    const orders = await prisma.order.findMany({
-      where: targetBranchId ? { branchId: targetBranchId } : undefined,
-      include: {
-        branch: { select: { code: true, name: true } },
-        staff: { select: { id: true, fullName: true } },
-        items: {
-          include: {
-            product: { select: { sku: true, name: true, unit: true } },
+    const where: Prisma.OrderWhereInput = {};
+    if (targetBranchId) where.branchId = targetBranchId;
+    if (query.orderType) where.orderType = query.orderType;
+    if (query.paymentStatus) where.paymentStatus = query.paymentStatus;
+    if (query.paymentMethod) where.paymentMethod = query.paymentMethod;
+
+    if (query.from || query.to) {
+      where.createdAt = {
+        ...(query.from
+          ? { gte: new Date(`${query.from}T00:00:00.000+07:00`) }
+          : {}),
+        ...(query.to
+          ? { lte: new Date(`${query.to}T23:59:59.999+07:00`) }
+          : {}),
+      };
+    }
+
+    if (query.search) {
+      const kw = query.search.trim();
+      if (kw.length > 0) {
+        where.OR = [
+          { orderCode: { contains: kw, mode: "insensitive" } },
+          { customer: { name: { contains: kw, mode: "insensitive" } } },
+          { customer: { phone: { contains: kw, mode: "insensitive" } } },
+        ];
+      }
+    }
+
+    const skip = (query.page - 1) * query.limit;
+
+    const [total, orders] = await Promise.all([
+      prisma.order.count({ where }),
+      prisma.order.findMany({
+        where,
+        include: {
+          branch: { select: { id: true, code: true, name: true } },
+          staff: { select: { id: true, fullName: true } },
+          cancelledBy: { select: { id: true, fullName: true } },
+          customer: { select: { id: true, name: true, phone: true } },
+          items: {
+            include: {
+              product: {
+                select: { id: true, sku: true, name: true, unit: true },
+              },
+            },
           },
         },
-      },
-      orderBy: { createdAt: "desc" },
-      take: 50,
-    });
+        orderBy: { createdAt: "desc" },
+        skip,
+        take: query.limit,
+      }),
+    ]);
 
-    return orders.map((o) => ({
+    const items = orders.map((o) => ({
       ...o,
       totalAmount: Number(o.totalAmount),
       discountAmount: Number(o.discountAmount),
       shippingFee: Number(o.shippingFee),
-      items: o.items.map((i) => ({ ...i, unitPrice: Number(i.unitPrice) })),
+      items: o.items.map((i) => ({
+        ...i,
+        unitPrice: Number(i.unitPrice),
+        costPrice: i.costPrice !== null ? Number(i.costPrice) : null,
+      })),
+      vietQrUrl:
+        o.paymentMethod === "VIETQR" && o.paymentStatus === "PENDING"
+          ? buildVietQrUrl(o.orderCode, Number(o.totalAmount))
+          : null,
     }));
+
+    return {
+      items,
+      meta: {
+        total,
+        page: query.page,
+        limit: query.limit,
+        totalPages: Math.max(1, Math.ceil(total / query.limit)),
+      },
+    };
+  },
+
+  /**
+   * Hủy đơn POS đang PENDING (RETAIL): Hoàn tồn kho vào đúng lô FEFO + hoàn điểm Loyalty + AuditLog
+   */
+  async cancelPendingOrder(
+    orderId: string,
+    input: CancelPendingOrderInput,
+    auth: PosAuthContext,
+  ) {
+    const cleanReason = input.reason.trim();
+
+    return prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { id: orderId },
+        include: {
+          branch: { select: { id: true, code: true, name: true } },
+          items: true,
+        },
+      });
+
+      if (!order) {
+        throw new AppError("Không tìm thấy đơn hàng", 404, "ORDER_NOT_FOUND");
+      }
+
+      if (auth.role !== "ADMIN" && order.branchId !== auth.userBranchId) {
+        throw new AppError(
+          `Đơn ${order.orderCode} thuộc chi nhánh ${order.branch.code}, bạn không có quyền hủy`,
+          403,
+          "CROSS_BRANCH_FORBIDDEN",
+        );
+      }
+
+      if (order.orderType !== "RETAIL") {
+        throw new AppError(
+          `Đơn ${order.orderCode} thuộc dịch vụ ${order.orderType}, vui lòng hủy tại phân hệ Spa hoặc Pet Hotel`,
+          400,
+          "NON_RETAIL_CANCEL_UNSUPPORTED",
+        );
+      }
+
+      if (order.paymentStatus !== "PENDING") {
+        throw new AppError(
+          `Đơn ${order.orderCode} đang ở trạng thái ${order.paymentStatus}, chỉ có thể hủy đơn PENDING`,
+          409,
+          "ORDER_NOT_PENDING",
+        );
+      }
+
+      const now = new Date();
+      const transitioned = await tx.order.updateMany({
+        where: { id: order.id, paymentStatus: "PENDING" },
+        data: {
+          paymentStatus: "CANCELLED",
+          cancelledAt: now,
+          cancelledById: auth.userId,
+          cancelReason: cleanReason,
+        },
+      });
+
+      if (transitioned.count === 0) {
+        throw new AppError(
+          `Đơn ${order.orderCode} vừa được cập nhật từ thao tác khác (ví dụ Webhook VietQR)`,
+          409,
+          "CONCURRENCY_CONFLICT",
+        );
+      }
+
+      // Đọc AuditLog CREATE_ORDER để hoàn tồn vào đúng lô FEFO đã trừ
+      const createAudit = await tx.auditLog.findFirst({
+        where: {
+          action: "CREATE_ORDER",
+          entity: "Order",
+          details: {
+            path: ["orderCode"],
+            equals: order.orderCode,
+          },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+
+      const rawDeductions =
+        createAudit?.details &&
+        typeof createAudit.details === "object" &&
+        !Array.isArray(createAudit.details) &&
+        Array.isArray(
+          (createAudit.details as Record<string, unknown>).batchDeductions,
+        )
+          ? ((createAudit.details as Record<string, unknown>)
+              .batchDeductions as Array<{
+              productId?: string;
+              batchId?: string;
+              branchInventoryId?: string;
+              batchCode?: string;
+              deductedQty?: number;
+            }>)
+          : [];
+
+      const restoredByProduct = new Map<string, number>();
+      const restoredBatches: Array<{
+        productId: string;
+        batchCode: string;
+        restoredQty: number;
+      }> = [];
+
+      for (const ded of rawDeductions) {
+        const qty = Number(ded.deductedQty ?? 0);
+        if (!ded.productId || qty <= 0) continue;
+
+        let targetInv = ded.branchInventoryId
+          ? await tx.branchInventory.findUnique({
+              where: { id: ded.branchInventoryId },
+              include: { batch: true },
+            })
+          : null;
+
+        if (!targetInv && ded.batchId) {
+          targetInv = await tx.branchInventory.findFirst({
+            where: { branchId: order.branchId, batchId: ded.batchId },
+            include: { batch: true },
+          });
+        }
+
+        if (!targetInv && ded.batchCode) {
+          targetInv = await tx.branchInventory.findFirst({
+            where: {
+              branchId: order.branchId,
+              batch: {
+                productId: ded.productId,
+                batchCode: ded.batchCode,
+              },
+            },
+            include: { batch: true },
+          });
+        }
+
+        if (targetInv) {
+          await tx.branchInventory.update({
+            where: { id: targetInv.id },
+            data: { quantity: { increment: qty } },
+          });
+          restoredByProduct.set(
+            ded.productId,
+            (restoredByProduct.get(ded.productId) ?? 0) + qty,
+          );
+          restoredBatches.push({
+            productId: ded.productId,
+            batchCode: targetInv.batch.batchCode,
+            restoredQty: qty,
+          });
+        }
+      }
+
+      // Fallback an toàn cho đơn cũ không có AuditLog CREATE_ORDER đầy đủ
+      for (const item of order.items) {
+        const restoredSoFar = restoredByProduct.get(item.productId) ?? 0;
+        const missingQty = item.quantity - restoredSoFar;
+        if (missingQty <= 0) continue;
+
+        const fallbackInv = await tx.branchInventory.findFirst({
+          where: {
+            branchId: order.branchId,
+            batch: { productId: item.productId },
+          },
+          include: { batch: true },
+          orderBy: [
+            { batch: { expiryDate: "asc" } },
+            { batch: { createdAt: "desc" } },
+          ],
+        });
+
+        if (fallbackInv) {
+          await tx.branchInventory.update({
+            where: { id: fallbackInv.id },
+            data: { quantity: { increment: missingQty } },
+          });
+          restoredBatches.push({
+            productId: item.productId,
+            batchCode: fallbackInv.batch.batchCode,
+            restoredQty: missingQty,
+          });
+        }
+      }
+
+      // Hoàn điểm Loyalty đã khấu trừ lúc tạo đơn
+      let pointsRefunded = 0;
+      if (order.customerId && order.pointsUsed > 0) {
+        await tx.customer.update({
+          where: { id: order.customerId },
+          data: { points: { increment: order.pointsUsed } },
+        });
+        pointsRefunded = order.pointsUsed;
+      }
+
+      await tx.auditLog.create({
+        data: {
+          userId: auth.userId,
+          action: "CANCEL_PENDING_ORDER",
+          entity: "Order",
+          details: {
+            orderId: order.id,
+            orderCode: order.orderCode,
+            branchId: order.branchId,
+            branchCode: order.branch.code,
+            reason: cleanReason,
+            pointsRefunded,
+            restoredBatches,
+          },
+          ipAddress: auth.ipAddress ?? null,
+        },
+      });
+
+      const updated = await tx.order.findUniqueOrThrow({
+        where: { id: order.id },
+        include: {
+          branch: { select: { id: true, code: true, name: true } },
+          staff: { select: { id: true, fullName: true } },
+          cancelledBy: { select: { id: true, fullName: true } },
+          customer: { select: { id: true, name: true, phone: true } },
+          items: {
+            include: {
+              product: {
+                select: { id: true, sku: true, name: true, unit: true },
+              },
+            },
+          },
+        },
+      });
+
+      return {
+        ...updated,
+        totalAmount: Number(updated.totalAmount),
+        discountAmount: Number(updated.discountAmount),
+        shippingFee: Number(updated.shippingFee),
+        items: updated.items.map((i) => ({
+          ...i,
+          unitPrice: Number(i.unitPrice),
+          costPrice: i.costPrice !== null ? Number(i.costPrice) : null,
+        })),
+      };
+    });
+  },
+
+  /**
+   * Chuyển phương thức thanh toán đơn PENDING (VD: VIETQR PENDING -> CASH / MPOS / BANK_TRANSFER)
+   */
+  async switchOrderPayment(
+    orderId: string,
+    input: SwitchOrderPaymentInput,
+    auth: PosAuthContext,
+  ) {
+    return prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { id: orderId },
+        include: {
+          branch: { select: { id: true, code: true, name: true } },
+        },
+      });
+
+      if (!order) {
+        throw new AppError("Không tìm thấy đơn hàng", 404, "ORDER_NOT_FOUND");
+      }
+
+      if (auth.role !== "ADMIN" && order.branchId !== auth.userBranchId) {
+        throw new AppError(
+          `Đơn ${order.orderCode} thuộc chi nhánh ${order.branch.code}, bạn không có quyền thu tiền`,
+          403,
+          "CROSS_BRANCH_FORBIDDEN",
+        );
+      }
+
+      if (order.paymentStatus !== "PENDING") {
+        throw new AppError(
+          `Đơn ${order.orderCode} đang ở trạng thái ${order.paymentStatus}, không thể đổi phương thức thanh toán`,
+          409,
+          "ORDER_NOT_PENDING",
+        );
+      }
+
+      const orderTotal = Number(order.totalAmount ?? 0);
+      const pointsEarned =
+        order.customerId && orderTotal > 0
+          ? calculateEarnedPoints(orderTotal)
+          : 0;
+      const now = new Date();
+
+      const transitioned = await tx.order.updateMany({
+        where: { id: order.id, paymentStatus: "PENDING" },
+        data: {
+          paymentStatus: "PAID",
+          paymentMethod: input.paymentMethod,
+          paidAt: now,
+          pointsEarned,
+        },
+      });
+
+      if (transitioned.count === 0) {
+        throw new AppError(
+          `Đơn ${order.orderCode} vừa được thanh toán hoặc hủy từ thao tác khác`,
+          409,
+          "CONCURRENCY_CONFLICT",
+        );
+      }
+
+      if (order.customerId && pointsEarned > 0) {
+        await tx.customer.update({
+          where: { id: order.customerId },
+          data: { points: { increment: pointsEarned } },
+        });
+      }
+
+      let updatedSpaId: string | null = null;
+      let updatedHotelId: string | null = null;
+
+      if (order.orderType === "SPA") {
+        const spa = await tx.spaAppointment.findFirst({
+          where: { orderId: order.id },
+          select: { id: true, status: true },
+        });
+        if (spa && spa.status !== "CANCELLED" && spa.status !== "PAID") {
+          await tx.spaAppointment.update({
+            where: { id: spa.id },
+            data: { status: "PAID" },
+          });
+          updatedSpaId = spa.id;
+        }
+      } else if (order.orderType === "HOTEL") {
+        const booking = await tx.hotelBooking.findFirst({
+          where: { orderId: order.id },
+          select: { id: true },
+        });
+        if (booking) {
+          updatedHotelId = booking.id;
+        }
+      }
+
+      await tx.auditLog.create({
+        data: {
+          userId: auth.userId,
+          action: "SWITCH_ORDER_PAYMENT",
+          entity: "Order",
+          details: {
+            orderId: order.id,
+            orderCode: order.orderCode,
+            branchId: order.branchId,
+            branchCode: order.branch.code,
+            fromMethod: order.paymentMethod,
+            toMethod: input.paymentMethod,
+            totalAmount: orderTotal,
+            pointsEarned,
+            note: input.note?.trim() || null,
+          },
+          ipAddress: auth.ipAddress ?? null,
+        },
+      });
+
+      const updated = await tx.order.findUniqueOrThrow({
+        where: { id: order.id },
+        include: {
+          branch: { select: { id: true, code: true, name: true } },
+          staff: { select: { id: true, fullName: true } },
+          customer: { select: { id: true, name: true, phone: true } },
+          items: {
+            include: {
+              product: {
+                select: { id: true, sku: true, name: true, unit: true },
+              },
+            },
+          },
+        },
+      });
+
+      return {
+        order: {
+          ...updated,
+          totalAmount: Number(updated.totalAmount),
+          discountAmount: Number(updated.discountAmount),
+          shippingFee: Number(updated.shippingFee),
+          items: updated.items.map((i) => ({
+            ...i,
+            unitPrice: Number(i.unitPrice),
+            costPrice: i.costPrice !== null ? Number(i.costPrice) : null,
+          })),
+        },
+        branchCode: order.branch.code,
+        updatedSpaId,
+        updatedHotelId,
+        paidAtIso: now.toISOString(),
+      };
+    });
   },
 
   /**

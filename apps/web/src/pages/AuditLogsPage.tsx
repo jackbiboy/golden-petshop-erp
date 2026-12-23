@@ -178,7 +178,9 @@ export function AuditLogsPage() {
   const { user } = useAuth();
   const toast = useToast();
   const toastRef = useRef(toast);
-  toastRef.current = toast;
+  useEffect(() => {
+    toastRef.current = toast;
+  }, [toast]);
 
   const canAccess = user?.role === "ADMIN" || user?.role === "ACCOUNTANT";
 

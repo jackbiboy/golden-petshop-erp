@@ -45,6 +45,11 @@ import { useToast } from "@/components/ui/Toast";
 import { CustomerCreateModal } from "@/components/pos/CustomerCreateModal";
 import { ReceiptModal } from "@/components/pos/ReceiptModal";
 import { PosReturnModal } from "@/components/pos/PosReturnModal";
+import {
+  PendingOrderActionModal,
+  type PendingOrderActionMode,
+} from "@/components/pos/PendingOrderActionModal";
+
 import type { Customer, Order, PaymentMethod, Product } from "@/types";
 
 interface CartItem {
@@ -165,6 +170,10 @@ export function PosPage() {
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
   const [returnModalOpen, setReturnModalOpen] = useState(false);
   const [showShipping, setShowShipping] = useState(false);
+  const [pendingAction, setPendingAction] = useState<{
+    order: Order;
+    mode: PendingOrderActionMode;
+  } | null>(null);
 
   // Đơn hàng gần đây & Thanh toán
   const [orders, setOrders] = useState<Order[]>([]);
@@ -280,9 +289,10 @@ export function PosPage() {
       .slice(0, 8);
   }, [allProducts, scanInput]);
 
-  useEffect(() => {
-    setHighlightIdx(0);
-  }, [scanSuggestions.length]);
+  const safeHighlightIdx =
+    scanSuggestions.length > 0
+      ? Math.min(highlightIdx, scanSuggestions.length - 1)
+      : 0;
 
   // Thêm sản phẩm vào giỏ của Tab hiện tại
   const addProductToActiveCart = useCallback(
@@ -355,7 +365,7 @@ export function PosPage() {
 
       const chosen =
         exactProduct ||
-        (scanSuggestions.length > 0 ? scanSuggestions[highlightIdx] : null);
+        (scanSuggestions.length > 0 ? scanSuggestions[safeHighlightIdx] : null);
 
       if (chosen) {
         addProductToActiveCart(chosen);
@@ -397,8 +407,6 @@ export function PosPage() {
   useEffect(() => {
     const clean = phoneQuery.trim();
     if (clean.length < 3) {
-      setCustomerResults([]);
-      setHasSearchedPhone(false);
       return;
     }
 
@@ -602,10 +610,11 @@ export function PosPage() {
 
   // Phím tắt toàn màn hình POS (F2, F3, F4, F6, F8, F9, F10, Esc)
   const checkoutRef = useRef(handleCheckout);
-  checkoutRef.current = handleCheckout;
-
   const createTabRef = useRef(handleCreateNewTab);
-  createTabRef.current = handleCreateNewTab;
+  useEffect(() => {
+    checkoutRef.current = handleCheckout;
+    createTabRef.current = handleCreateNewTab;
+  }, [handleCheckout, handleCreateNewTab]);
 
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
@@ -790,7 +799,7 @@ export function PosPage() {
                           focusScanBar();
                         }}
                         className={`w-full px-4 py-2.5 text-left flex items-center justify-between gap-3 border-b border-cream-100 last:border-b-0 cursor-pointer ${
-                          idx === highlightIdx
+                          idx === safeHighlightIdx
                             ? "bg-amber-50"
                             : "hover:bg-cream-50"
                         }`}
@@ -1048,7 +1057,14 @@ export function PosPage() {
                   ref={phoneInputRef}
                   type="tel"
                   value={phoneQuery}
-                  onChange={(e) => setPhoneQuery(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setPhoneQuery(val);
+                    if (val.trim().length < 3) {
+                      setCustomerResults([]);
+                      setHasSearchedPhone(false);
+                    }
+                  }}
                   placeholder="Nhập SĐT khách hàng (từ 3 số)..."
                   className="w-full pl-10 pr-8 py-2.5 rounded-xl bg-cream-50 border border-cream-200 text-sm font-mono text-espresso-900 placeholder:font-sans placeholder:text-espresso-400 focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
                 />
@@ -1480,6 +1496,10 @@ export function PosPage() {
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sage-50 text-sage-700 font-semibold">
                             <CheckCircle2 className="w-3 h-3" /> Đã thanh toán
                           </span>
+                        ) : o.paymentStatus === "CANCELLED" ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-terracotta-50 text-terracotta-700 font-semibold">
+                            Đã hủy
+                          </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-semibold">
                             <Clock className="w-3 h-3" /> Chờ thanh toán
@@ -1513,6 +1533,36 @@ export function PosPage() {
                               Mở QR
                             </button>
                           )}
+                        {o.paymentStatus === "PENDING" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingAction({
+                                  order: o,
+                                  mode: "SWITCH_PAYMENT",
+                                })
+                              }
+                              className="px-2 py-1 rounded-lg bg-sage-50 hover:bg-sage-100 text-sage-700 font-semibold cursor-pointer"
+                            >
+                              Thu khác
+                            </button>
+                            {(o.orderType ?? "RETAIL") === "RETAIL" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingAction({
+                                    order: o,
+                                    mode: "CANCEL",
+                                  })
+                                }
+                                className="px-2 py-1 rounded-lg bg-terracotta-50 hover:bg-terracotta-100 text-terracotta-700 font-semibold cursor-pointer"
+                              >
+                                Hủy
+                              </button>
+                            )}
+                          </>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -1533,7 +1583,6 @@ export function PosPage() {
         </div>
       )}
 
-      {/* Modal 4: Đổi / Trả hàng (F8) */}
       {/* Modal 4: Đổi / Trả hàng (F8) */}
       <PosReturnModal
         open={returnModalOpen}
@@ -1663,6 +1712,19 @@ export function PosPage() {
         onClose={() => {
           setReceiptModalData(null);
           focusScanBar();
+        }}
+      />
+      <PendingOrderActionModal
+        order={pendingAction?.order ?? null}
+        mode={pendingAction?.mode ?? null}
+        onClose={() => setPendingAction(null)}
+        onSuccess={async (updated, mode) => {
+          setPendingAction(null);
+          await Promise.all([fetchOrders(), fetchProducts()]);
+          if (mode === "SWITCH_PAYMENT") {
+            setHistoryModalOpen(false);
+            setReceiptModalData({ order: updated });
+          }
         }}
       />
     </div>

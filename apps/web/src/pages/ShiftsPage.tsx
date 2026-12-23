@@ -14,6 +14,9 @@ import {
   RefreshCw,
   RotateCcw,
   Unlock,
+  ArrowDownCircle,
+  ArrowUpCircle,
+  Download,
 } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
 import { formatDateTime, formatVnd } from "@/lib/format";
@@ -25,7 +28,9 @@ import type {
   CashShiftRecord,
   CurrentShiftResponse,
   LastClosedShiftSummary,
+  CashTransactionType,
 } from "@/types/shift";
+import { exportToCsv } from "@/lib/csv";
 
 export function ShiftsPage() {
   const { user } = useAuth();
@@ -58,6 +63,13 @@ export function ShiftsPage() {
   const [actualCashInput, setActualCashInput] = useState<string>("");
   const [closingNote, setClosingNote] = useState<string>("");
   const [closingSubmit, setClosingSubmit] = useState(false);
+
+  // Form Thu / Chi két tiền mặt
+  const [txType, setTxType] = useState<CashTransactionType>("CASH_OUT");
+  const [txAmountInput, setTxAmountInput] = useState<string>("");
+  const [txReason, setTxReason] = useState<string>("");
+  const [txNote, setTxNote] = useState<string>("");
+  const [txSubmit, setTxSubmit] = useState(false);
 
   // Modal in phiếu 80mm
   const [printingShift, setPrintingShift] = useState<CashShiftRecord | null>(
@@ -202,6 +214,109 @@ export function ShiftsPage() {
     } finally {
       setClosingSubmit(false);
     }
+  };
+  const handleAddCashTransaction = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!currentShift) return;
+
+    const amount = Number(txAmountInput);
+    if (Number.isNaN(amount) || amount <= 0) {
+      toast.error("Số tiền thu/chi phải lớn hơn 0");
+      return;
+    }
+    if (txReason.trim().length < 3) {
+      toast.error("Vui lòng nhập lý do thu/chi tối thiểu 3 ký tự");
+      return;
+    }
+
+    try {
+      setTxSubmit(true);
+      const res = await api.post<
+        ApiEnvelope<{
+          transaction: { code: string; type: CashTransactionType };
+        }>
+      >(`/shifts/${currentShift.id}/transactions`, {
+        type: txType,
+        amount,
+        reason: txReason.trim(),
+        note: txNote.trim() || undefined,
+      });
+      const created = unwrap(res.data).transaction;
+      toast.success(
+        created.type === "CASH_IN"
+          ? `Đã lập phiếu thu ${created.code}`
+          : `Đã lập phiếu chi ${created.code}`,
+        `${formatVnd(amount)} — ${txReason.trim()}`,
+      );
+      setTxAmountInput("");
+      setTxReason("");
+      setTxNote("");
+      await fetchShiftData();
+    } catch (err) {
+      toast.error("Lập phiếu thu/chi thất bại", getErrorMessage(err));
+    } finally {
+      setTxSubmit(false);
+    }
+  };
+
+  const handleExportShiftsCsv = () => {
+    if (history.length === 0) {
+      toast.warning("Chưa có dữ liệu lịch sử ca để xuất CSV");
+      return;
+    }
+    const headers = [
+      "Mã ca",
+      "Chi nhánh",
+      "Trạng thái",
+      "Thời gian mở",
+      "Thời gian chốt",
+      "Người mở ca",
+      "Người chốt ca",
+      "Tiền đầu ca",
+      "Doanh thu TM",
+      "Doanh thu VietQR",
+      "Doanh thu CK",
+      "Doanh thu MPOS",
+      "Hoàn trả TM",
+      "Hoàn trả CK/Khác",
+      "Thu thêm két",
+      "Chi tại két",
+      "Doanh thu thuần",
+      "Két dự kiến",
+      "Thực kiểm",
+      "Chênh lệch",
+      "Số đơn",
+      "Số phiếu trả",
+      "Ghi chú chốt ca",
+    ];
+    const rows = history.map((s) => [
+      s.code,
+      s.branch?.code ?? "",
+      s.status,
+      formatDateTime(s.openedAt),
+      s.closedAt ? formatDateTime(s.closedAt) : "",
+      s.openedBy?.fullName ?? "",
+      s.closedBy?.fullName ?? "",
+      s.openingCash,
+      s.cashSales,
+      s.vietqrSales,
+      s.bankTransferSales,
+      s.mposSales,
+      s.cashRefunds,
+      s.nonCashRefunds,
+      s.cashIn ?? 0,
+      s.cashOut ?? 0,
+      s.netRevenue,
+      s.expectedCash,
+      s.actualCash ?? "",
+      s.discrepancy ?? "",
+      s.ordersCount,
+      s.returnsCount,
+      s.closingNote ?? "",
+    ]);
+    const todayStr = new Date().toISOString().slice(0, 10);
+    exportToCsv(`golden-petshop-shifts-${todayStr}.csv`, headers, rows);
+    toast.success(`Đã xuất CSV ${history.length} ca làm việc`);
   };
 
   const parsedActualCash =
@@ -417,7 +532,22 @@ export function ShiftsPage() {
                     -{formatVnd(currentShift.cashRefunds)}
                   </span>
                 </div>
-
+                <div className="flex justify-between text-xs">
+                  <span className="text-espresso-600">
+                    (+) Thu thêm vào két:
+                  </span>
+                  <span className="font-semibold tabular-nums text-sage-700">
+                    +{formatVnd(currentShift.cashIn ?? 0)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className="text-espresso-600">
+                    (-) Chi tiền tại két:
+                  </span>
+                  <span className="font-semibold tabular-nums text-terracotta-700">
+                    -{formatVnd(currentShift.cashOut ?? 0)}
+                  </span>
+                </div>
                 <div className="pt-2 border-t border-cream-200 flex justify-between items-center">
                   <span className="text-sm font-bold text-espresso-900">
                     Tiền mặt dự kiến trong két:
@@ -533,6 +663,157 @@ export function ShiftsPage() {
                 </div>
               )}
             </div>
+            {/* Khu vực Thu / Chi két tiền mặt trong ca */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 pt-2 border-t border-cream-200">
+              {canMutateShift && (
+                <form
+                  onSubmit={handleAddCashTransaction}
+                  className="p-4 rounded-2xl bg-cream-50 border border-cream-200 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-espresso-700">
+                      Phiếu Thu / Chi két tiền mặt
+                    </h3>
+                    <div className="flex rounded-xl bg-surface border border-cream-200 p-0.5 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setTxType("CASH_OUT")}
+                        className={`px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer ${
+                          txType === "CASH_OUT"
+                            ? "bg-terracotta-600 text-white"
+                            : "text-espresso-600"
+                        }`}
+                      >
+                        <ArrowUpCircle className="w-3.5 h-3.5" />
+                        Chi két (PC)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTxType("CASH_IN")}
+                        className={`px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer ${
+                          txType === "CASH_IN"
+                            ? "bg-sage-600 text-white"
+                            : "text-espresso-600"
+                        }`}
+                      >
+                        <ArrowDownCircle className="w-3.5 h-3.5" />
+                        Thu két (PT)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-espresso-600 mb-1">
+                        Số tiền (₫) *
+                      </label>
+                      <input
+                        type="number"
+                        min={1000}
+                        step={1000}
+                        value={txAmountInput}
+                        onChange={(e) => setTxAmountInput(e.target.value)}
+                        placeholder="VD: 50000"
+                        className="w-full px-3 py-2 rounded-xl bg-surface border border-cream-200 text-xs font-bold tabular-nums text-espresso-900 focus:outline-none focus:border-amber-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-espresso-600 mb-1">
+                        Lý do {txType === "CASH_IN" ? "thu" : "chi"} *
+                      </label>
+                      <input
+                        type="text"
+                        value={txReason}
+                        onChange={(e) => setTxReason(e.target.value)}
+                        placeholder={
+                          txType === "CASH_OUT"
+                            ? "VD: Ship Grab, mua túi bóng..."
+                            : "VD: Bỏ thêm tiền lẻ đầu ca..."
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-surface border border-cream-200 text-xs text-espresso-900 focus:outline-none focus:border-amber-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={txNote}
+                      onChange={(e) => setTxNote(e.target.value)}
+                      placeholder="Ghi chú thêm (tùy chọn)..."
+                      className="flex-1 px-3 py-2 rounded-xl bg-surface border border-cream-200 text-xs text-espresso-900 focus:outline-none focus:border-amber-500"
+                    />
+                    <button
+                      type="submit"
+                      disabled={txSubmit}
+                      className="shrink-0 px-4 py-2 rounded-xl bg-espresso-900 hover:bg-espresso-800 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {txSubmit && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      )}
+                      {txType === "CASH_IN" ? "Lập phiếu Thu" : "Lập phiếu Chi"}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="p-4 rounded-2xl bg-cream-50 border border-cream-200 flex flex-col">
+                <div className="flex items-center justify-between mb-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-espresso-700">
+                    Nhật ký Thu / Chi két trong ca (
+                    {currentShift.transactions?.length ?? 0})
+                  </h3>
+                </div>
+                {(currentShift.transactions?.length ?? 0) === 0 ? (
+                  <div className="flex-1 flex items-center justify-center py-6 text-xs text-espresso-400">
+                    Chưa có phiếu thu / chi phát sinh trong ca này
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                    {currentShift.transactions!.map((tx) => (
+                      <div
+                        key={tx.id}
+                        className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-surface border border-cream-200 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                tx.type === "CASH_IN"
+                                  ? "bg-sage-50 text-sage-700"
+                                  : "bg-terracotta-50 text-terracotta-700"
+                              }`}
+                            >
+                              {tx.type === "CASH_IN" ? "THU" : "CHI"}
+                            </span>
+                            <span className="font-mono font-bold text-espresso-800">
+                              {tx.code}
+                            </span>
+                          </div>
+                          <p className="font-medium text-espresso-900 truncate mt-0.5">
+                            {tx.reason}
+                          </p>
+                          <p className="text-[10px] text-espresso-500">
+                            {tx.createdBy?.fullName ?? "-"} •{" "}
+                            {formatDateTime(tx.createdAt)}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 font-bold tabular-nums ${
+                            tx.type === "CASH_IN"
+                              ? "text-sage-700"
+                              : "text-terracotta-700"
+                          }`}
+                        >
+                          {tx.type === "CASH_IN" ? "+" : "-"}
+                          {formatVnd(tx.amount)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       ) : (
@@ -636,13 +917,24 @@ export function ShiftsPage() {
 
       {/* Lịch sử giao ca */}
       <div className="bg-surface border border-cream-200 rounded-2xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-cream-200 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-espresso-900">
-            Lịch sử Mở / Chốt ca gần đây
-          </h3>
-          <span className="text-xs text-espresso-500">
-            {history.length} bản ghi
-          </span>
+        <div className="px-5 py-3.5 border-b border-cream-200 flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-espresso-900">
+              Lịch sử Mở / Chốt ca gần đây
+            </h3>
+            <span className="text-xs text-espresso-500">
+              {history.length} bản ghi
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleExportShiftsCsv}
+            disabled={history.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cream-100 hover:bg-cream-200 disabled:opacity-50 text-espresso-800 text-xs font-semibold cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-amber-700" />
+            Xuất CSV Kế toán
+          </button>
         </div>
 
         <div className="overflow-x-auto">

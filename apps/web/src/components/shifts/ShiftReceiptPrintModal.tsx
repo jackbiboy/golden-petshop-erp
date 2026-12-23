@@ -126,6 +126,14 @@ function ShiftReceiptSheet({ shift }: { shift: CashShiftRecord }) {
           <span>(-) Hoàn tiền mặt:</span>
           <span>-{formatVnd(shift.cashRefunds)}</span>
         </div>
+        <div className="flex justify-between">
+          <span>(+) Thu thêm vào két:</span>
+          <span>+{formatVnd(shift.cashIn ?? 0)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span>(-) Chi tiền tại két:</span>
+          <span>-{formatVnd(shift.cashOut ?? 0)}</span>
+        </div>
         <div className="flex justify-between font-bold">
           <span>(=) Tiền mặt dự kiến:</span>
           <span>{formatVnd(shift.expectedCash)}</span>
@@ -143,7 +151,24 @@ function ShiftReceiptSheet({ shift }: { shift: CashShiftRecord }) {
           </>
         )}
       </div>
-
+      {(shift.transactions?.length ?? 0) > 0 && (
+        <div className="space-y-1 border-b border-dashed border-black py-2 text-[10px]">
+          <div className="font-bold uppercase">
+            Chi tiết Thu / Chi két ({shift.transactions!.length} phiếu)
+          </div>
+          {shift.transactions!.map((tx) => (
+            <div key={tx.id} className="flex justify-between gap-2">
+              <span className="truncate">
+                [{tx.type === "CASH_IN" ? "THU" : "CHI"}] {tx.reason}
+              </span>
+              <span className="shrink-0 font-bold">
+                {tx.type === "CASH_IN" ? "+" : "-"}
+                {formatVnd(tx.amount)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
       {(shift.note || shift.closingNote) && (
         <div className="border-b border-dashed border-black py-2 text-[10px] space-y-0.5">
           {shift.note && (

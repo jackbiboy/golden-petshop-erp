@@ -6,6 +6,7 @@ import {
   listShiftsQuerySchema,
   openShiftSchema,
   shiftBranchQuerySchema,
+  createCashTransactionSchema,
 } from "./shifts.schema";
 import { shiftsService } from "./shifts.service";
 
@@ -70,6 +71,30 @@ export const shiftsController = {
     res.json({
       success: true,
       data: { shifts },
+    });
+  }),
+
+  addTransaction: asyncHandler(async (req: Request, res: Response) => {
+    const auth = getShiftAuth(req);
+    const shiftId = String(req.params.id || "").trim();
+    if (!shiftId) {
+      throw new AppError("Thiếu mã ca làm việc", 400, "SHIFT_ID_REQUIRED");
+    }
+
+    const input = createCashTransactionSchema.parse(req.body);
+    const transaction = await shiftsService.addCashTransaction(
+      shiftId,
+      input,
+      auth,
+    );
+
+    res.status(201).json({
+      success: true,
+      message:
+        transaction.type === "CASH_IN"
+          ? `Đã lập phiếu thu két ${transaction.code}`
+          : `Đã lập phiếu chi két ${transaction.code}`,
+      data: { transaction },
     });
   }),
 };

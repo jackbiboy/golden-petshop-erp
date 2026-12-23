@@ -118,7 +118,9 @@ export function InventoryPage() {
   const { user } = useAuth();
   const toast = useToast();
   const toastRef = useRef(toast);
-  toastRef.current = toast;
+  useEffect(() => {
+    toastRef.current = toast;
+  }, [toast]);
 
   const canViewCostPrice = user?.role !== "STAFF";
   const canCreateStocktake = user?.role === "ADMIN" || user?.role === "MANAGER";

@@ -30,6 +30,23 @@ export const listShiftsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
 
+export const createCashTransactionSchema = z.object({
+  type: z.enum(["CASH_IN", "CASH_OUT"]),
+  amount: z.coerce
+    .number("Số tiền thu/chi phải là số")
+    .positive("Số tiền thu/chi phải lớn hơn 0")
+    .max(1_000_000_000, "Số tiền vượt giới hạn cho phép"),
+  reason: z
+    .string("Vui lòng nhập lý do thu/chi két")
+    .trim()
+    .min(3, "Lý do tối thiểu 3 ký tự")
+    .max(200, "Lý do tối đa 200 ký tự"),
+  note: z.string().trim().max(500, "Ghi chú tối đa 500 ký tự").optional(),
+});
+
 export type OpenShiftInput = z.infer<typeof openShiftSchema>;
 export type CloseShiftInput = z.infer<typeof closeShiftSchema>;
 export type ListShiftsQuery = z.infer<typeof listShiftsQuerySchema>;
+export type CreateCashTransactionInput = z.infer<
+  typeof createCashTransactionSchema
+>;

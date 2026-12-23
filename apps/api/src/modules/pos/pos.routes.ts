@@ -111,6 +111,7 @@ router.post("/vietqr-webhook", async (req, res, next) => {
           paymentStatus: "PAID",
           paymentMethod: "VIETQR",
           pointsEarned,
+          paidAt: new Date(),
         },
       });
 
@@ -246,6 +247,16 @@ router.post(
   "/orders",
   requireRoles("ADMIN", "MANAGER", "STAFF"),
   posController.createOrder,
+);
+router.post(
+  "/orders/:id/cancel",
+  requireRoles("ADMIN", "MANAGER", "STAFF"),
+  posController.cancelPendingOrder,
+);
+router.post(
+  "/orders/:id/switch-payment",
+  requireRoles("ADMIN", "MANAGER", "STAFF"),
+  posController.switchOrderPayment,
 );
 
 router.get(

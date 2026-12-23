@@ -57,8 +57,11 @@ function buildDefaultBatchCode(sku: string): string {
 export function StockInPanel({ catalog, onStockInSuccess }: StockInPanelProps) {
   const { user } = useAuth();
   const toast = useToast();
+
   const toastRef = useRef(toast);
-  toastRef.current = toast;
+  useEffect(() => {
+    toastRef.current = toast;
+  }, [toast]);
 
   const canCreateStockIn = user?.role === "ADMIN" || user?.role === "MANAGER";
 

@@ -1,6 +1,7 @@
 import type { Role } from "@/types";
 
 export type CashShiftStatus = "OPEN" | "CLOSED";
+export type CashTransactionType = "CASH_IN" | "CASH_OUT";
 
 export interface CashShiftUserRef {
   id: string;
@@ -48,6 +49,9 @@ export interface CashShiftRecord {
   branch?: CashShiftBranchRef;
   openedBy?: CashShiftUserRef;
   closedBy?: CashShiftUserRef | null;
+  cashIn: number;
+  cashOut: number;
+  transactions?: CashTransactionRecord[];
 }
 
 export interface LastClosedShiftSummary {
@@ -62,4 +66,22 @@ export interface LastClosedShiftSummary {
 export interface CurrentShiftResponse {
   currentShift: CashShiftRecord | null;
   lastClosedShift: LastClosedShiftSummary | null;
+}
+
+export interface CashTransactionRecord {
+  id: string;
+  code: string;
+  shiftId: string;
+  branchId: string;
+  createdById: string;
+  type: CashTransactionType;
+  amount: number;
+  reason: string;
+  note: string | null;
+  createdAt: string;
+  createdBy?: {
+    id: string;
+    username: string;
+    fullName: string;
+  };
 }

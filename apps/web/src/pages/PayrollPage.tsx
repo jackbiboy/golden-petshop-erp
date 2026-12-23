@@ -24,8 +24,9 @@ export const PayrollPage: React.FC = () => {
   const { user } = useAuth();
   const canFilterBranch = user?.role === "ADMIN" || user?.role === "ACCOUNTANT";
 
-  const currentMonth = new Date().toISOString().slice(0, 7);
-  const [month, setMonth] = useState(currentMonth);
+  const [month, setMonth] = useState(() =>
+    new Date().toISOString().slice(0, 7),
+  );
   const [branchId, setBranchId] = useState("");
   const [data, setData] = useState<PayrollResponse | null>(null);
   const [loading, setLoading] = useState(true);

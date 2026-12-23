@@ -58,10 +58,12 @@ export interface Customer {
 
 export type PaymentMethod = "CASH" | "VIETQR" | "BANK_TRANSFER" | "MPOS";
 export type OrderStatus = "PENDING" | "PAID" | "CANCELLED";
+export type OrderType = "RETAIL" | "SPA" | "HOTEL";
 
 export interface Order {
   id: string;
   orderCode: string;
+  orderType?: OrderType;
   totalAmount: number;
   discountAmount?: number;
   pointsUsed?: number;
@@ -73,12 +75,18 @@ export interface Order {
   vietQrUrl?: string | null;
   branchId: string;
   customerId?: string | null;
+  customer?: { id: string; name: string; phone: string } | null;
   branch?: { id?: string; code: string; name: string };
   createdAt: string;
+  paidAt?: string | null;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
+  cancelledBy?: { id: string; fullName: string } | null;
   items?: Array<{
     id: string;
     quantity: number;
     unitPrice: number;
+    costPrice?: number | null;
     product: { id?: string; name: string; sku: string; unit: string };
   }>;
   staff?: { id: string; fullName: string };

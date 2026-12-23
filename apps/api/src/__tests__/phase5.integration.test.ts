@@ -40,6 +40,10 @@ const { mockTx, mockPrisma } = vi.hoisted(() => {
     auditLog: {
       create: vi.fn(),
     },
+    cashTransaction: {
+      findMany: vi.fn().mockResolvedValue([]),
+      create: vi.fn(),
+    },
   };
 
   const prisma = {

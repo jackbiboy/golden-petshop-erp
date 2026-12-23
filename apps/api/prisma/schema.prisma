@@ -57,6 +57,7 @@ model Branch {
   stockReceipts   StockReceipt[]
   orderReturns    OrderReturn[]
   cashShifts      CashShift[]
+  cashTransactions CashTransaction[]
 }
 
 model User {
@@ -84,6 +85,8 @@ model User {
   orderReturnsApproved OrderReturn[] @relation("OrderReturnApprover")
   openedCashShifts  CashShift[]      @relation("CashShiftOpener")
   closedCashShifts  CashShift[]      @relation("CashShiftCloser")
+  cancelledOrders  Order[]           @relation("OrderCancelledBy")
+  cashTransactions CashTransaction[]
 }
 
 model Product {
@@ -188,6 +191,14 @@ model Order {
   hotelBooking     HotelBooking?
   returns          OrderReturn[]
   createdAt        DateTime        @default(now())
+  paidAt           DateTime?
+  cancelledAt      DateTime?
+  cancelledById    String?
+  cancelledBy      User?           @relation("OrderCancelledBy", fields: [cancelledById], references: [id])
+  cancelReason     String?
+
+  @@index([branchId, createdAt])
+  @@index([branchId, paymentStatus, paidAt])
 }
 
 model OrderItem {
@@ -542,6 +553,9 @@ model CashShift {
   bankTransferSales Decimal         @default(0) @db.Decimal(12, 2)
   mposSales         Decimal         @default(0) @db.Decimal(12, 2)
   cashRefunds       Decimal         @default(0) @db.Decimal(12, 2)
+  cashIn            Decimal           @default(0) @db.Decimal(12, 2)
+  cashOut           Decimal           @default(0) @db.Decimal(12, 2)
+  transactions      CashTransaction[]
   nonCashRefunds    Decimal         @default(0) @db.Decimal(12, 2)
   expectedCash      Decimal         @default(0) @db.Decimal(12, 2)
   actualCash        Decimal?        @db.Decimal(12, 2)
@@ -555,4 +569,28 @@ model CashShift {
 
   @@index([branchId, status, openedAt])
   @@index([openedById, openedAt])
+}
+
+enum CashTransactionType {
+  CASH_IN
+  CASH_OUT
+}
+
+model CashTransaction {
+  id          String              @id @default(uuid())
+  code        String              @unique
+  shiftId     String
+  shift       CashShift           @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  branchId    String
+  branch      Branch              @relation(fields: [branchId], references: [id])
+  createdById String
+  createdBy   User                @relation(fields: [createdById], references: [id])
+  type        CashTransactionType
+  amount      Decimal             @db.Decimal(12, 2)
+  reason      String
+  note        String?
+  createdAt   DateTime            @default(now())
+
+  @@index([shiftId, createdAt])
+  @@index([branchId, createdAt])
 }

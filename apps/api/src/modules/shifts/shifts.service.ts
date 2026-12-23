@@ -1,9 +1,10 @@
-import type { Prisma, Role } from "@prisma/client";
+import type { CashTransactionType, Prisma, Role } from "@prisma/client";
 import { prisma } from "../../config/prisma";
 import { AppError } from "../../utils/appError";
 import { toVnDateKey } from "../reports/reports.helpers";
 import type {
   CloseShiftInput,
+  CreateCashTransactionInput,
   ListShiftsQuery,
   OpenShiftInput,
 } from "./shifts.schema";
@@ -21,6 +22,17 @@ function generateShiftCode(branchCode: string, date = new Date()): string {
   const ymd = toVnDateKey(date).replace(/-/g, "");
   const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
   return `CA-${branchCode}-${ymd}-${rand}`;
+}
+
+function generateCashTxCode(
+  type: CashTransactionType,
+  branchCode: string,
+  date = new Date(),
+): string {
+  const prefix = type === "CASH_IN" ? "PT" : "PC";
+  const ymd = toVnDateKey(date).replace(/-/g, "");
+  const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
+  return `${prefix}-${branchCode}-${ymd}-${rand}`;
 }
 
 function resolveBranchForMutation(
@@ -77,46 +89,92 @@ function resolveBranchForRead(
   return auth.userBranchId ?? undefined;
 }
 
+function serializeCashTransaction(txRow: {
+  id: string;
+  code: string;
+  shiftId: string;
+  branchId: string;
+  createdById: string;
+  type: CashTransactionType;
+  amount: unknown;
+  reason: string;
+  note: string | null;
+  createdAt: Date;
+  createdBy?: { id: string; username: string; fullName: string };
+}) {
+  return {
+    id: txRow.id,
+    code: txRow.code,
+    shiftId: txRow.shiftId,
+    branchId: txRow.branchId,
+    createdById: txRow.createdById,
+    type: txRow.type,
+    amount: Number(txRow.amount ?? 0),
+    reason: txRow.reason,
+    note: txRow.note,
+    createdAt: txRow.createdAt,
+    createdBy: txRow.createdBy,
+  };
+}
+
 async function aggregateShiftWindow(
   db: DbClient,
   branchId: string,
   openedAt: Date,
   cutoffAt: Date,
+  shiftId?: string,
 ) {
-  const [orders, pendingVietQrCount, returns] = await Promise.all([
-    db.order.findMany({
-      where: {
-        branchId,
-        paymentStatus: "PAID",
-        createdAt: { gte: openedAt, lte: cutoffAt },
-      },
-      select: {
-        id: true,
-        totalAmount: true,
-        paymentMethod: true,
-        orderType: true,
-      },
-    }),
-    db.order.count({
-      where: {
-        branchId,
-        paymentMethod: "VIETQR",
-        paymentStatus: "PENDING",
-        createdAt: { gte: openedAt, lte: cutoffAt },
-      },
-    }),
-    db.orderReturn.findMany({
-      where: {
-        branchId,
-        createdAt: { gte: openedAt, lte: cutoffAt },
-      },
-      select: {
-        id: true,
-        refundAmount: true,
-        refundMethod: true,
-      },
-    }),
-  ]);
+  const [orders, pendingVietQrCount, returns, cashTransactions] =
+    await Promise.all([
+      db.order.findMany({
+        where: {
+          branchId,
+          paymentStatus: "PAID",
+          OR: [
+            { paidAt: { gte: openedAt, lte: cutoffAt } },
+            { paidAt: null, createdAt: { gte: openedAt, lte: cutoffAt } },
+          ],
+        },
+        select: {
+          id: true,
+          totalAmount: true,
+          paymentMethod: true,
+          orderType: true,
+        },
+      }),
+      db.order.count({
+        where: {
+          branchId,
+          paymentMethod: "VIETQR",
+          paymentStatus: "PENDING",
+          createdAt: { gte: openedAt, lte: cutoffAt },
+        },
+      }),
+      db.orderReturn.findMany({
+        where: {
+          branchId,
+          createdAt: { gte: openedAt, lte: cutoffAt },
+        },
+        select: {
+          id: true,
+          refundAmount: true,
+          refundMethod: true,
+        },
+      }),
+      db.cashTransaction
+        ? db.cashTransaction.findMany({
+            where: shiftId
+              ? { shiftId }
+              : { branchId, createdAt: { gte: openedAt, lte: cutoffAt } },
+            include: {
+              createdBy: {
+                select: { id: true, username: true, fullName: true },
+              },
+            },
+            orderBy: { createdAt: "desc" },
+          })
+        : Promise.resolve([]),
+    ]);
 
   let cashSales = 0;
   let vietqrSales = 0;
@@ -169,6 +227,18 @@ async function aggregateShiftWindow(
     }
   }
 
+  let cashIn = 0;
+  let cashOut = 0;
+
+  for (const tx of cashTransactions) {
+    const amount = Number(tx.amount ?? 0);
+    if (tx.type === "CASH_IN") {
+      cashIn += amount;
+    } else {
+      cashOut += amount;
+    }
+  }
+
   const totalSales = cashSales + vietqrSales + bankTransferSales + mposSales;
   const totalRefunds = cashRefunds + nonCashRefunds;
   const netRevenue = totalSales - totalRefunds;
@@ -183,12 +253,15 @@ async function aggregateShiftWindow(
     hotelSales,
     cashRefunds,
     nonCashRefunds,
+    cashIn,
+    cashOut,
     totalSales,
     totalRefunds,
     netRevenue,
     ordersCount: orders.length,
     returnsCount: returns.length,
     pendingVietQrCount,
+    transactions: cashTransactions.map(serializeCashTransaction),
   };
 }
 
@@ -208,6 +281,8 @@ function serializeShift(shift: {
   mposSales: unknown;
   cashRefunds: unknown;
   nonCashRefunds: unknown;
+  cashIn: unknown;
+  cashOut: unknown;
   expectedCash: unknown;
   actualCash: unknown;
   discrepancy: unknown;
@@ -225,6 +300,19 @@ function serializeShift(shift: {
     fullName: string;
     role: Role;
   } | null;
+  transactions?: Array<{
+    id: string;
+    code: string;
+    shiftId: string;
+    branchId: string;
+    createdById: string;
+    type: CashTransactionType;
+    amount: unknown;
+    reason: string;
+    note: string | null;
+    createdAt: Date;
+    createdBy?: { id: string; username: string; fullName: string };
+  }>;
 }) {
   const cashSales = Number(shift.cashSales ?? 0);
   const vietqrSales = Number(shift.vietqrSales ?? 0);
@@ -232,6 +320,8 @@ function serializeShift(shift: {
   const mposSales = Number(shift.mposSales ?? 0);
   const cashRefunds = Number(shift.cashRefunds ?? 0);
   const nonCashRefunds = Number(shift.nonCashRefunds ?? 0);
+  const cashIn = Number(shift.cashIn ?? 0);
+  const cashOut = Number(shift.cashOut ?? 0);
   const totalSales = cashSales + vietqrSales + bankTransferSales + mposSales;
   const totalRefunds = cashRefunds + nonCashRefunds;
 
@@ -251,6 +341,8 @@ function serializeShift(shift: {
     mposSales,
     cashRefunds,
     nonCashRefunds,
+    cashIn,
+    cashOut,
     totalSales,
     totalRefunds,
     netRevenue: totalSales - totalRefunds,
@@ -266,6 +358,9 @@ function serializeShift(shift: {
     branch: shift.branch,
     openedBy: shift.openedBy,
     closedBy: shift.closedBy ?? null,
+    transactions: shift.transactions
+      ? shift.transactions.map(serializeCashTransaction)
+      : [],
   };
 }
 
@@ -327,9 +422,15 @@ export const shiftsService = {
       openShift.branchId,
       openShift.openedAt,
       new Date(),
+      openShift.id,
     );
     const openingCash = Number(openShift.openingCash ?? 0);
-    const expectedCash = openingCash + live.cashSales - live.cashRefunds;
+    const expectedCash =
+      openingCash +
+      live.cashSales -
+      live.cashRefunds +
+      live.cashIn -
+      live.cashOut;
 
     return {
       currentShift: {
@@ -419,6 +520,89 @@ export const shiftsService = {
     });
   },
 
+  async addCashTransaction(
+    shiftId: string,
+    input: CreateCashTransactionInput,
+    auth: ShiftAuthContext,
+  ) {
+    return prisma.$transaction(async (tx) => {
+      const shift = await tx.cashShift.findUnique({
+        where: { id: shiftId },
+        include: {
+          branch: { select: { id: true, code: true, name: true } },
+        },
+      });
+
+      if (!shift) {
+        throw new AppError(
+          "Không tìm thấy ca làm việc",
+          404,
+          "SHIFT_NOT_FOUND",
+        );
+      }
+
+      if (auth.role !== "ADMIN" && shift.branchId !== auth.userBranchId) {
+        throw new AppError(
+          `Ca ${shift.code} thuộc chi nhánh ${shift.branch.code}, bạn không có quyền tạo phiếu thu/chi`,
+          403,
+          "CROSS_BRANCH_FORBIDDEN",
+        );
+      }
+
+      if (shift.status !== "OPEN") {
+        throw new AppError(
+          `Ca ${shift.code} đã chốt, không thể thêm phiếu thu/chi két`,
+          409,
+          "SHIFT_ALREADY_CLOSED",
+        );
+      }
+
+      const now = new Date();
+      const code = generateCashTxCode(input.type, shift.branch.code, now);
+
+      const created = await tx.cashTransaction.create({
+        data: {
+          code,
+          shiftId: shift.id,
+          branchId: shift.branchId,
+          createdById: auth.userId,
+          type: input.type,
+          amount: input.amount,
+          reason: input.reason.trim(),
+          note: input.note?.trim() || null,
+        },
+        include: {
+          createdBy: {
+            select: { id: true, username: true, fullName: true },
+          },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: auth.userId,
+          action: input.type === "CASH_IN" ? "SHIFT_CASH_IN" : "SHIFT_CASH_OUT",
+          entity: "CashTransaction",
+          details: {
+            transactionId: created.id,
+            code: created.code,
+            shiftId: shift.id,
+            shiftCode: shift.code,
+            branchId: shift.branch.id,
+            branchCode: shift.branch.code,
+            type: created.type,
+            amount: Number(created.amount),
+            reason: created.reason,
+            note: created.note,
+          },
+          ipAddress: auth.ipAddress ?? null,
+        },
+      });
+
+      return serializeCashTransaction(created);
+    });
+  },
+
   async closeShift(
     shiftId: string,
     input: CloseShiftInput,
@@ -462,11 +646,16 @@ export const shiftsService = {
         shift.branchId,
         shift.openedAt,
         closedAt,
+        shift.id,
       );
 
       const openingCash = Number(shift.openingCash ?? 0);
       const expectedCash =
-        openingCash + summary.cashSales - summary.cashRefunds;
+        openingCash +
+        summary.cashSales -
+        summary.cashRefunds +
+        summary.cashIn -
+        summary.cashOut;
       const actualCash = Number(input.actualCash);
       const discrepancy = actualCash - expectedCash;
 
@@ -482,6 +671,8 @@ export const shiftsService = {
           mposSales: summary.mposSales,
           cashRefunds: summary.cashRefunds,
           nonCashRefunds: summary.nonCashRefunds,
+          cashIn: summary.cashIn,
+          cashOut: summary.cashOut,
           expectedCash,
           actualCash,
           discrepancy,
@@ -508,6 +699,14 @@ export const shiftsService = {
           },
           closedBy: {
             select: { id: true, username: true, fullName: true, role: true },
+          },
+          transactions: {
+            include: {
+              createdBy: {
+                select: { id: true, username: true, fullName: true },
+              },
+            },
+            orderBy: { createdAt: "desc" },
           },
         },
       });
@@ -537,6 +736,8 @@ export const shiftsService = {
             mposSales: summary.mposSales,
             cashRefunds: summary.cashRefunds,
             nonCashRefunds: summary.nonCashRefunds,
+            cashIn: summary.cashIn,
+            cashOut: summary.cashOut,
             expectedCash,
             actualCash,
             discrepancy,
@@ -573,6 +774,14 @@ export const shiftsService = {
         },
         closedBy: {
           select: { id: true, username: true, fullName: true, role: true },
+        },
+        transactions: {
+          include: {
+            createdBy: {
+              select: { id: true, username: true, fullName: true },
+            },
+          },
+          orderBy: { createdAt: "desc" },
         },
       },
       orderBy: { openedAt: "desc" },

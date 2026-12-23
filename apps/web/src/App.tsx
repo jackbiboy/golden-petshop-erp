@@ -5,6 +5,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { SocketProvider } from "@/contexts/SocketContext";
 import { ErpLayout } from "@/components/layout/ErpLayout";
+import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 
 const LoginPage = lazy(() =>
   import("@/pages/LoginPage").then((m) => ({ default: m.LoginPage })),
@@ -38,7 +39,9 @@ const AdminPage = lazy(() =>
 const ShiftsPage = lazy(() =>
   import("@/pages/ShiftsPage").then((m) => ({ default: m.ShiftsPage })),
 );
-
+const OrdersPage = lazy(() =>
+  import("@/pages/OrdersPage").then((m) => ({ default: m.OrdersPage })),
+);
 function RouteLoadingFallback() {
   return (
     <div className="min-h-[60vh] bg-cream-50 flex flex-col items-center justify-center gap-3">
@@ -74,31 +77,34 @@ function ProtectedRoute() {
 export function App() {
   return (
     <ToastProvider>
-      <AuthProvider>
-        <SocketProvider>
-          <BrowserRouter>
-            <Suspense fallback={<RouteLoadingFallback />}>
-              <Routes>
-                <Route path="/login" element={<LoginPage />} />
-                <Route element={<ProtectedRoute />}>
-                  <Route path="/pos" element={<PosPage />} />
-                  <Route path="/inventory" element={<InventoryPage />} />
-                  <Route path="/attendance" element={<AttendancePage />} />
-                  <Route path="/dashboard" element={<DashboardPage />} />
-                  <Route path="/payroll" element={<PayrollPage />} />
-                  <Route path="/customers" element={<CustomersPage />} />
-                  <Route path="/spa" element={<SpaPage />} />
-                  <Route path="/hotel" element={<HotelPage />} />
-                  <Route path="/audit-logs" element={<AuditLogsPage />} />
-                  <Route path="/admin" element={<AdminPage />} />
-                  <Route path="/shifts" element={<ShiftsPage />} />
-                </Route>
-                <Route path="*" element={<Navigate to="/pos" replace />} />
-              </Routes>
-            </Suspense>
-          </BrowserRouter>
-        </SocketProvider>
-      </AuthProvider>
+      <ErrorBoundary>
+        <AuthProvider>
+          <SocketProvider>
+            <BrowserRouter>
+              <Suspense fallback={<RouteLoadingFallback />}>
+                <Routes>
+                  <Route path="/login" element={<LoginPage />} />
+                  <Route element={<ProtectedRoute />}>
+                    <Route path="/pos" element={<PosPage />} />
+                    <Route path="/inventory" element={<InventoryPage />} />
+                    <Route path="/attendance" element={<AttendancePage />} />
+                    <Route path="/dashboard" element={<DashboardPage />} />
+                    <Route path="/payroll" element={<PayrollPage />} />
+                    <Route path="/customers" element={<CustomersPage />} />
+                    <Route path="/spa" element={<SpaPage />} />
+                    <Route path="/hotel" element={<HotelPage />} />
+                    <Route path="/audit-logs" element={<AuditLogsPage />} />
+                    <Route path="/admin" element={<AdminPage />} />
+                    <Route path="/shifts" element={<ShiftsPage />} />
+                    <Route path="/orders" element={<OrdersPage />} />
+                  </Route>
+                  <Route path="*" element={<Navigate to="/pos" replace />} />
+                </Routes>
+              </Suspense>
+            </BrowserRouter>
+          </SocketProvider>
+        </AuthProvider>
+      </ErrorBoundary>
     </ToastProvider>
   );
 }

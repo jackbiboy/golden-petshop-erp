@@ -7,6 +7,7 @@ interface ReceiptModalProps {
   branchName: string;
   cashGiven?: number;
   onClose: () => void;
+  isReprint?: boolean;
 }
 
 const PAYMENT_LABEL: Record<Order["paymentMethod"], string> = {
@@ -21,6 +22,7 @@ export function ReceiptModal({
   branchName,
   cashGiven,
   onClose,
+  isReprint = false,
 }: ReceiptModalProps) {
   if (!order) return null;
 
@@ -44,7 +46,9 @@ export function ReceiptModal({
 
         <div className="flex items-center gap-2 text-sage-700">
           <CheckCircle2 className="w-5 h-5" />
-          <span className="text-sm font-bold">Thanh toán hoàn tất!</span>
+          <span className="text-sm font-bold">
+            {isReprint ? "In lại hóa đơn 80mm" : "Thanh toán hoàn tất!"}
+          </span>
         </div>
 
         {/* Khung phiếu in nhiệt 80mm */}
@@ -71,6 +75,14 @@ export function ReceiptModal({
               <span>TT:</span>
               <span>{PAYMENT_LABEL[order.paymentMethod]}</span>
             </div>
+            {order.customer && (
+              <div className="flex justify-between">
+                <span>Khách:</span>
+                <span className="font-semibold">
+                  {order.customer.name} ({order.customer.phone})
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="border-t border-b border-dashed border-gray-300 py-2 space-y-1.5">
@@ -144,7 +156,7 @@ export function ReceiptModal({
             onClick={onClose}
             className="flex-1 py-2.5 rounded-xl bg-cream-100 hover:bg-cream-200 text-espresso-700 font-semibold text-xs cursor-pointer"
           >
-            Đơn mới (Esc)
+            {isReprint ? "Đóng" : "Đơn mới (Esc)"}
           </button>
           <button
             type="button"
