@@ -23,8 +23,8 @@ import {
 } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
 import { formatDate, formatDateTime, formatVnd } from "@/lib/format";
-import { useAuth } from "@/contexts/AuthContext";
-import { useToast } from "@/components/ui/Toast";
+import { useAuth } from "@/contexts/auth-context";
+import { useToast } from "@/components/ui/toast-context";
 import type {
   Order,
   OrderReturnLookupResponse,
@@ -116,11 +116,25 @@ export function PosReturnModal({
     useState<ErpVoucherPrintPayload | null>(null);
 
   useEffect(() => {
-    if (!open) return;
-    if (activeTab === "HISTORY") {
-      void fetchHistory();
-    }
-  }, [open, activeTab, fetchHistory]);
+    if (!open || activeTab !== "HISTORY") return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } =
+          await api.get<ApiEnvelope<OrderReturnRecord[]>>("/pos/returns");
+        if (!cancelled) setHistory(unwrap(data));
+      } catch (err) {
+        if (!cancelled) {
+          toast.error("Không tải được lịch sử đổi/trả", getErrorMessage(err));
+        }
+      } finally {
+        if (!cancelled) setLoadingHistory(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeTab, toast]);
 
   const handleLookupOrder = async (codeOverride?: string) => {
     const code = (codeOverride ?? orderCodeInput).trim();

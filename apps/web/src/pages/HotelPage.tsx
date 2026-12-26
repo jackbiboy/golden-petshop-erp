@@ -14,8 +14,8 @@ import {
   Utensils,
   X,
 } from "lucide-react";
-import { useAuth } from "@/contexts/AuthContext";
-import { useSocket } from "@/contexts/SocketContext";
+import { useAuth } from "@/contexts/auth-context";
+import { useSocket } from "@/contexts/socket-context";
 import {
   HotelRoomAdminModal,
   type HotelRoomFormData,
@@ -173,9 +173,43 @@ export default function HotelPage() {
     [rooms, careBookingId],
   );
 
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
   useEffect(() => {
-    void loadOverview();
-  }, [loadOverview]);
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api.get("/hotel/rooms", {
+          params: { branchId: branchId === "ALL" ? undefined : branchId },
+        });
+        if (cancelled) return;
+        const data = unwrap<{ rooms: HotelRoomItem[]; branches: BranchItem[] }>(
+          res.data,
+        );
+        setRooms(data.rooms);
+        setBranches(data.branches);
+        setFormBranchId((prev) => prev || data.branches[0]?.id || "");
+      } catch {
+        if (!cancelled) {
+          setToast({
+            type: "err",
+            text: "Không thể tải sơ đồ phòng Pet Hotel.",
+          });
+          window.setTimeout(() => setToast(null), 3500);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [branchId]);
 
   useEffect(() => {
     if (!socket) return;
@@ -403,10 +437,7 @@ export default function HotelPage() {
     ? Math.max(
         1,
         Math.ceil(
-          Math.max(
-            1,
-            Date.now() - new Date(checkoutBooking.checkInDate).getTime(),
-          ) /
+          Math.max(1, nowMs - new Date(checkoutBooking.checkInDate).getTime()) /
             (1000 * 60 * 60 * 24),
         ),
       )

@@ -70,7 +70,6 @@ export function CustomerPetPicker({
   useEffect(() => {
     const kw = query.trim();
     if (selectedCustomer || kw.length < 1) {
-      setResults([]);
       return;
     }
 
@@ -152,6 +151,8 @@ export function CustomerPetPicker({
     setPets([]);
     setSelectedPetId("");
     setQuickMode("NONE");
+    setResults([]);
+    setShowDropdown(false);
     onSelect(null, null);
   };
 
@@ -267,7 +268,12 @@ export function CustomerPetPicker({
           <input
             value={query}
             onChange={(e) => {
-              setQuery(e.target.value);
+              const nextVal = e.target.value;
+              setQuery(nextVal);
+              if (!nextVal.trim()) {
+                setResults([]);
+                setShowDropdown(false);
+              }
               if (selectedCustomer) handleClearCustomer();
             }}
             onFocus={() => {

@@ -13,8 +13,8 @@ import {
 } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
 import { formatDateTime, formatVnd } from "@/lib/format";
-import { useAuth } from "@/contexts/AuthContext";
-import { useToast } from "@/components/ui/Toast";
+import { useAuth } from "@/contexts/auth-context";
+import { useToast } from "@/components/ui/toast-context";
 import type { AuditLogListResponse, AuditLogRecord } from "@/types";
 
 const ACTION_BADGE_MAP: Record<string, { label: string; className: string }> = {

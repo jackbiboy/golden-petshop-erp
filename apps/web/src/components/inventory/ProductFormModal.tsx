@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Loader2, PackagePlus, Save, X } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
-import { useToast } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/toast-context";
 import type { Product } from "@/types";
 
 interface ProductFormModalProps {
@@ -12,8 +12,17 @@ interface ProductFormModalProps {
   onSaved: () => void;
 }
 
-export function ProductFormModal({
-  open,
+export function ProductFormModal(props: ProductFormModalProps) {
+  if (!props.open) return null;
+  return (
+    <ProductFormModalContent
+      key={props.editingProduct?.id ?? "new"}
+      {...props}
+    />
+  );
+}
+
+function ProductFormModalContent({
   editingProduct,
   parentCandidates,
   onClose,
@@ -21,46 +30,29 @@ export function ProductFormModal({
 }: ProductFormModalProps) {
   const toast = useToast();
 
-  const [sku, setSku] = useState("");
-  const [barcode, setBarcode] = useState("");
-  const [name, setName] = useState("");
-  const [category, setCategory] = useState("Thức ăn hạt");
-  const [unit, setUnit] = useState("Túi");
-  const [costPrice, setCostPrice] = useState("0");
-  const [sellPrice, setSellPrice] = useState("0");
-  const [minStock, setMinStock] = useState("5");
-  const [parentId, setParentId] = useState("");
-  const [conversionRate, setConversionRate] = useState("1");
+  const [sku, setSku] = useState(() => editingProduct?.sku ?? "");
+  const [barcode, setBarcode] = useState(() => editingProduct?.barcode ?? "");
+  const [name, setName] = useState(() => editingProduct?.name ?? "");
+  const [category, setCategory] = useState(
+    () => editingProduct?.category ?? "Thức ăn hạt",
+  );
+  const [unit, setUnit] = useState(() => editingProduct?.unit ?? "Túi");
+  const [costPrice, setCostPrice] = useState(() =>
+    String(editingProduct?.costPrice ?? 0),
+  );
+  const [sellPrice, setSellPrice] = useState(() =>
+    editingProduct ? String(editingProduct.sellPrice) : "0",
+  );
+  const [minStock, setMinStock] = useState(() =>
+    String(editingProduct?.minStock ?? 5),
+  );
+  const [parentId, setParentId] = useState(
+    () => editingProduct?.parentId ?? "",
+  );
+  const [conversionRate, setConversionRate] = useState(() =>
+    String(editingProduct?.conversionRate ?? 1),
+  );
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    if (editingProduct) {
-      setSku(editingProduct.sku);
-      setBarcode(editingProduct.barcode ?? "");
-      setName(editingProduct.name);
-      setCategory(editingProduct.category);
-      setUnit(editingProduct.unit);
-      setCostPrice(String(editingProduct.costPrice ?? 0));
-      setSellPrice(String(editingProduct.sellPrice));
-      setMinStock(String(editingProduct.minStock ?? 5));
-      setParentId(editingProduct.parentId ?? "");
-      setConversionRate(String(editingProduct.conversionRate ?? 1));
-    } else {
-      setSku("");
-      setBarcode("");
-      setName("");
-      setCategory("Thức ăn hạt");
-      setUnit("Túi");
-      setCostPrice("0");
-      setSellPrice("0");
-      setMinStock("5");
-      setParentId("");
-      setConversionRate("1");
-    }
-  }, [open, editingProduct]);
-
-  if (!open) return null;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();

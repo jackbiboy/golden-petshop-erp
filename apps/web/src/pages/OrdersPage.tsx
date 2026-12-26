@@ -18,9 +18,9 @@ import {
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
 import { exportToCsv, notifyCsvExportResult } from "@/lib/csv";
 import { formatDateTime, formatVnd } from "@/lib/format";
-import { useAuth } from "@/contexts/AuthContext";
-import { useSocket } from "@/contexts/SocketContext";
-import { useToast } from "@/components/ui/Toast";
+import { useAuth } from "@/contexts/auth-context";
+import { useSocket } from "@/contexts/socket-context";
+import { useToast } from "@/components/ui/toast-context";
 import { ReceiptModal } from "@/components/pos/ReceiptModal";
 import {
   PendingOrderActionModal,

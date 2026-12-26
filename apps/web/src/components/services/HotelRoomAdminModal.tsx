@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { BedDouble, X } from "lucide-react";
 import { api, unwrap } from "@/lib/api";
 import type { BranchItem } from "@/types/services";
@@ -39,8 +39,17 @@ const ROOM_TYPE_LABELS: Record<HotelRoomType, string> = {
   VIP_CAT: "Phòng Condo VIP (Mèo)",
 };
 
-export function HotelRoomAdminModal({
-  open,
+export function HotelRoomAdminModal(props: Props) {
+  if (!props.open) return null;
+  return (
+    <HotelRoomAdminModalContent
+      key={props.editingRoom?.id ?? props.defaultBranchId ?? "new"}
+      {...props}
+    />
+  );
+}
+
+function HotelRoomAdminModalContent({
   branches,
   defaultBranchId,
   editingRoom,
@@ -48,47 +57,30 @@ export function HotelRoomAdminModal({
   onClose,
   onSaved,
 }: Props) {
-  const [branchId, setBranchId] = useState("");
-  const [code, setCode] = useState("");
-  const [name, setName] = useState("");
-  const [type, setType] = useState<HotelRoomType>("STANDARD_DOG");
-  const [species, setSpecies] = useState("DOG");
-  const [maxWeight, setMaxWeight] = useState(15);
-  const [pricePerNight, setPricePerNight] = useState(200000);
-  const [isActive, setIsActive] = useState(true);
+  const [branchId, setBranchId] = useState(() =>
+    editingRoom
+      ? editingRoom.branchId
+      : defaultBranchId && defaultBranchId !== "ALL"
+        ? defaultBranchId
+        : (branches[0]?.id ?? ""),
+  );
+  const [code, setCode] = useState(() => editingRoom?.code ?? "");
+  const [name, setName] = useState(() => editingRoom?.name ?? "");
+  const [type, setType] = useState<HotelRoomType>(() =>
+    editingRoom
+      ? (editingRoom.type ??
+        (editingRoom.species === "CAT" ? "STANDARD_CAT" : "STANDARD_DOG"))
+      : "STANDARD_DOG",
+  );
+  const [species, setSpecies] = useState(() => editingRoom?.species ?? "DOG");
+  const [maxWeight, setMaxWeight] = useState(
+    () => editingRoom?.maxWeight ?? 15,
+  );
+  const [pricePerNight, setPricePerNight] = useState(
+    () => editingRoom?.pricePerNight ?? 200000,
+  );
+  const [isActive, setIsActive] = useState(() => editingRoom?.isActive ?? true);
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    if (editingRoom) {
-      setBranchId(editingRoom.branchId);
-      setCode(editingRoom.code ?? "");
-      setName(editingRoom.name);
-      setType(
-        editingRoom.type ??
-          (editingRoom.species === "CAT" ? "STANDARD_CAT" : "STANDARD_DOG"),
-      );
-      setSpecies(editingRoom.species ?? "DOG");
-      setMaxWeight(editingRoom.maxWeight ?? 15);
-      setPricePerNight(editingRoom.pricePerNight);
-      setIsActive(editingRoom.isActive ?? true);
-    } else {
-      setBranchId(
-        defaultBranchId && defaultBranchId !== "ALL"
-          ? defaultBranchId
-          : (branches[0]?.id ?? ""),
-      );
-      setCode("");
-      setName("");
-      setType("STANDARD_DOG");
-      setSpecies("DOG");
-      setMaxWeight(15);
-      setPricePerNight(200000);
-      setIsActive(true);
-    }
-  }, [open, editingRoom, branches, defaultBranchId]);
-
-  if (!open) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

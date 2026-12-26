@@ -128,3 +128,65 @@
     color: #000000 !important;
   }
 }
+
+/* In Tem Mã Vạch sản phẩm / túi chiết (50x30mm, 35x22mm, cuộn 2 tem 35x22mm) */
+#barcode-label-print-portal {
+  display: none;
+}
+
+@page barcode-50x30 {
+  size: 50mm 30mm;
+  margin: 1mm;
+}
+
+@page barcode-35x22 {
+  size: 35mm 22mm;
+  margin: 0.8mm;
+}
+
+@page barcode-2col-35x22 {
+  size: 74mm 22mm;
+  margin: 0.8mm 1.5mm;
+}
+
+@media print {
+  body.printing-barcode-label {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body.printing-barcode-label > *:not(#barcode-label-print-portal) {
+    display: none !important;
+  }
+
+  body.printing-barcode-label > #barcode-label-print-portal {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .barcode-sheet-50x30 {
+    page: barcode-50x30;
+  }
+
+  .barcode-sheet-35x22 {
+    page: barcode-35x22;
+  }
+
+  .barcode-sheet-2col-35x22 {
+    page: barcode-2col-35x22;
+  }
+
+  .barcode-label-page-break {
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .barcode-label-page-break:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+}

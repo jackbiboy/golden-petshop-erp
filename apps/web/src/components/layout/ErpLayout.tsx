@@ -26,9 +26,9 @@ import {
   RefreshCw,
   ReceiptText,
 } from "lucide-react";
-import { useAuth } from "@/contexts/AuthContext";
-import { useSocket } from "@/contexts/SocketContext";
-import { useToast } from "@/components/ui/Toast";
+import { useAuth } from "@/contexts/auth-context";
+import { useSocket } from "@/contexts/socket-context";
+import { useToast } from "@/components/ui/toast-context";
 import { formatVnd } from "@/lib/format";
 import type { Role } from "@/types";
 import { ChangePasswordModal } from "./ChangePasswordModal";

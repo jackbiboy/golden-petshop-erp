@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
 import { formatVnd } from "@/lib/format";
-import { useToast } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/toast-context";
 import type { Order } from "@/types";
 
 export type PendingOrderActionMode = "SWITCH_PAYMENT" | "CANCEL";

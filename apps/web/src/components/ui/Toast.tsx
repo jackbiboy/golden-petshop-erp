@@ -1,10 +1,4 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import {
   CheckCircle2,
   AlertCircle,
@@ -12,8 +6,11 @@ import {
   Info,
   X,
 } from "lucide-react";
-
-type ToastVariant = "success" | "error" | "warning" | "info";
+import {
+  ToastContext,
+  type ToastContextValue,
+  type ToastVariant,
+} from "./toast-context";
 
 interface ToastItem {
   id: string;
@@ -21,20 +18,6 @@ interface ToastItem {
   title: string;
   description?: string;
 }
-
-interface ToastContextValue {
-  showToast: (
-    variant: ToastVariant,
-    title: string,
-    description?: string,
-  ) => void;
-  success: (title: string, description?: string) => void;
-  error: (title: string, description?: string) => void;
-  warning: (title: string, description?: string) => void;
-  info: (title: string, description?: string) => void;
-}
-
-const ToastContext = createContext<ToastContextValue | undefined>(undefined);
 
 const VARIANT_STYLES: Record<
   ToastVariant,
@@ -83,13 +66,16 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [removeToast],
   );
 
-  const value: ToastContextValue = {
-    showToast,
-    success: (title, desc) => showToast("success", title, desc),
-    error: (title, desc) => showToast("error", title, desc),
-    warning: (title, desc) => showToast("warning", title, desc),
-    info: (title, desc) => showToast("info", title, desc),
-  };
+  const value = useMemo<ToastContextValue>(
+    () => ({
+      showToast,
+      success: (title, desc) => showToast("success", title, desc),
+      error: (title, desc) => showToast("error", title, desc),
+      warning: (title, desc) => showToast("warning", title, desc),
+      info: (title, desc) => showToast("info", title, desc),
+    }),
+    [showToast],
+  );
 
   return (
     <ToastContext.Provider value={value}>
@@ -127,12 +113,4 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       </div>
     </ToastContext.Provider>
   );
-}
-
-export function useToast() {
-  const ctx = useContext(ToastContext);
-  if (!ctx) {
-    throw new Error("useToast phải được dùng bên trong ToastProvider");
-  }
-  return ctx;
 }

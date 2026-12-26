@@ -16,8 +16,8 @@ import {
   UserCheck,
   X,
 } from "lucide-react";
-import { useAuth } from "@/contexts/AuthContext";
-import { useSocket } from "@/contexts/SocketContext";
+import { useAuth } from "@/contexts/auth-context";
+import { useSocket } from "@/contexts/socket-context";
 import {
   ServicePrintModal,
   type ServiceTicketPrintData,
@@ -194,12 +194,60 @@ export default function SpaPage() {
   );
 
   useEffect(() => {
-    void loadMeta();
-  }, [loadMeta]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const metaRes = await api.get("/spa/meta");
+        if (cancelled) return;
+        const metaData = unwrap<SpaMetaResponse>(metaRes.data);
+        setMeta(metaData);
+        setFormBranchId((prev) => prev || metaData.branches[0]?.id || "");
+        setFormServiceId((prev) => prev || metaData.services[0]?.id || "");
+      } catch {
+        if (!cancelled) {
+          setToast({
+            type: "err",
+            text: "Không thể tải cấu hình dịch vụ Spa.",
+          });
+          window.setTimeout(() => setToast(null), 3500);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
-    void loadAppointments();
-  }, [loadAppointments]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const apptRes = await api.get("/spa/appointments", {
+          params: {
+            branchId: branchId === "ALL" ? undefined : branchId,
+            date: date || undefined,
+            search: search.trim() || undefined,
+          },
+        });
+        if (!cancelled) {
+          setAppointments(unwrap<SpaAppointmentItem[]>(apptRes.data));
+        }
+      } catch {
+        if (!cancelled) {
+          setToast({
+            type: "err",
+            text: "Không thể tải danh sách lịch hẹn Spa.",
+          });
+          window.setTimeout(() => setToast(null), 3500);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [branchId, date, search]);
 
   useEffect(() => {
     if (!socket) return;

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Eye, EyeOff, KeyRound, Loader2, X } from "lucide-react";
 import { api, getErrorMessage } from "@/lib/api";
-import { useToast } from "@/components/ui/Toast";
+import { useToast } from "@/components/ui/toast-context";
 
 interface ChangePasswordModalProps {
   open: boolean;

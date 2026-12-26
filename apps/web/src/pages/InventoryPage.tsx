@@ -30,6 +30,7 @@ import {
   CheckCircle2,
   PackagePlus,
   Pencil,
+  Barcode,
 } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
 import {
@@ -38,8 +39,8 @@ import {
   formatDateTime,
   formatVnd,
 } from "@/lib/format";
-import { useAuth } from "@/contexts/AuthContext";
-import { useToast } from "@/components/ui/Toast";
+import { useAuth } from "@/contexts/auth-context";
+import { useToast } from "@/components/ui/toast-context";
 import { ProductFormModal } from "@/components/inventory/ProductFormModal";
 import { StockInPanel } from "@/components/inventory/StockInPanel";
 import type {
@@ -50,6 +51,10 @@ import type {
   StocktakeCandidateBatch,
   StocktakeRecord,
 } from "@/types";
+import {
+  BarcodeLabelPrintModal,
+  type BarcodePrintItem,
+} from "@/components/print/BarcodeLabelPrintModal";
 
 interface BreakBulkResponse {
   message: string;
@@ -178,6 +183,12 @@ export function InventoryPage() {
 
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [barcodePrintItem, setBarcodePrintItem] =
+    useState<BarcodePrintItem | null>(null);
+  const [breakBulkSuccess, setBreakBulkSuccess] = useState<{
+    res: BreakBulkResponse;
+    child: Product;
+  } | null>(null);
 
   const fetchCatalogAndProducts = useCallback(async (q = "") => {
     setLoading(true);
@@ -266,14 +277,66 @@ export function InventoryPage() {
   }, [searchTerm, fetchCatalogAndProducts]);
 
   useEffect(() => {
-    void fetchAlerts(alertDays);
-  }, [alertDays, fetchAlerts]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await api.get<ApiEnvelope<InventoryAlertsResponse>>(
+          "/products/alerts",
+          { params: { days: alertDays } },
+        );
+        if (!cancelled) setAlerts(unwrap(data));
+      } catch (err) {
+        if (!cancelled) {
+          toastRef.current.error(
+            "Không tải được cảnh báo kho",
+            getErrorMessage(err),
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadingAlerts(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [alertDays]);
 
   useEffect(() => {
-    if (activeTab === "STOCKTAKE" && canViewStocktakes) {
-      void fetchStocktakeData();
-    }
-  }, [activeTab, canViewStocktakes, fetchStocktakeData]);
+    if (activeTab !== "STOCKTAKE" || !canViewStocktakes) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [historyRes, batchesRes] = await Promise.all([
+          api.get<ApiEnvelope<StocktakeRecord[]>>("/products/stocktakes"),
+          canCreateStocktake
+            ? api.get<ApiEnvelope<StocktakeBatchesResponse>>(
+                "/products/stocktakes/batches",
+              )
+            : Promise.resolve(null),
+        ]);
+        if (cancelled) return;
+        setStocktakes(unwrap(historyRes.data));
+        if (batchesRes) {
+          const payload = unwrap(batchesRes.data);
+          setStocktakeBranches(payload.branches);
+          setStocktakeBranchId(payload.branchId);
+          setCandidateBatches(payload.batches);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          toastRef.current.error(
+            "Không tải được dữ liệu kiểm kho",
+            getErrorMessage(err),
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadingStocktakes(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, canViewStocktakes, canCreateStocktake]);
 
   // Map quan hệ Bao lớn <-> Túi chiết
   const { childByParentId, parentById } = useMemo(() => {
@@ -384,6 +447,7 @@ export function InventoryPage() {
       child.conversionRate > 1 ? child.conversionRate : parent.conversionRate;
 
     setBulkQuantity("1");
+    setBreakBulkSuccess(null);
     setBreakBulkPair({ parent, child, rate });
   };
 
@@ -419,7 +483,7 @@ export function InventoryPage() {
         .join(", ");
 
       toast.success(res.message, `Lô chiết mới: ${createdBatches}`);
-      setBreakBulkPair(null);
+      setBreakBulkSuccess({ res, child: breakBulkPair.child });
       await Promise.all([
         fetchCatalogAndProducts(searchTerm),
         fetchAlerts(alertDays),
@@ -792,16 +856,6 @@ export function InventoryPage() {
                 />
                 Làm mới
               </button>
-              <button
-                type="button"
-                onClick={() => fetchCatalogAndProducts(searchTerm)}
-                className="px-3 py-2 rounded-xl bg-cream-100 hover:bg-cream-200 border border-cream-200 text-espresso-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`}
-                />
-                Làm mới
-              </button>
 
               {canCreateStocktake && (
                 <button
@@ -1036,7 +1090,35 @@ export function InventoryPage() {
                                     Xả bao
                                   </button>
                                 )}
-
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setBarcodePrintItem({
+                                      productId: product.id,
+                                      sku: product.sku,
+                                      barcode: product.barcode,
+                                      name: product.name,
+                                      sellPrice: product.sellPrice,
+                                      unit: product.unit,
+                                      batchCode: firstBatch?.batchCode ?? null,
+                                      expiryDate:
+                                        firstBatch?.expiryDate ?? null,
+                                      defaultQuantity: 1,
+                                      availableBatches: product.batches.map(
+                                        (b) => ({
+                                          batchCode: b.batchCode,
+                                          expiryDate: b.expiryDate,
+                                          quantity: b.quantity,
+                                        }),
+                                      ),
+                                    })
+                                  }
+                                  title="In tem mã vạch sản phẩm"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cream-100 hover:bg-cream-200 text-espresso-700 font-semibold cursor-pointer"
+                                >
+                                  <Barcode className="w-3.5 h-3.5" />
+                                  Tem
+                                </button>
                                 {canCreateStocktake && (
                                   <button
                                     type="button"
@@ -1086,9 +1168,42 @@ export function InventoryPage() {
                                               {badge.label}
                                             </span>
                                           </div>
-                                          <span className="text-xs font-bold text-espresso-900 tabular-nums">
-                                            {b.quantity} {product.unit}
-                                          </span>
+                                          <div className="flex items-center gap-2">
+                                            <span className="text-xs font-bold text-espresso-900 tabular-nums">
+                                              {b.quantity} {product.unit}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setBarcodePrintItem({
+                                                  productId: product.id,
+                                                  sku: product.sku,
+                                                  barcode: product.barcode,
+                                                  name: product.name,
+                                                  sellPrice: product.sellPrice,
+                                                  unit: product.unit,
+                                                  batchCode: b.batchCode,
+                                                  expiryDate: b.expiryDate,
+                                                  defaultQuantity: 1,
+                                                  availableBatches:
+                                                    product.batches.map(
+                                                      (batch) => ({
+                                                        batchCode:
+                                                          batch.batchCode,
+                                                        expiryDate:
+                                                          batch.expiryDate,
+                                                        quantity:
+                                                          batch.quantity,
+                                                      }),
+                                                    ),
+                                                })
+                                              }
+                                              title={`In tem lô ${b.batchCode}`}
+                                              className="p-1.5 rounded-lg bg-surface border border-cream-200 hover:bg-amber-50 text-espresso-700 cursor-pointer"
+                                            >
+                                              <Barcode className="w-3.5 h-3.5" />
+                                            </button>
+                                          </div>
                                         </div>
                                       );
                                     })}
@@ -1699,7 +1814,10 @@ export function InventoryPage() {
           <div className="w-full max-w-lg bg-surface border border-cream-200 rounded-3xl p-6 shadow-xl space-y-5 relative">
             <button
               type="button"
-              onClick={() => setBreakBulkPair(null)}
+              onClick={() => {
+                setBreakBulkPair(null);
+                setBreakBulkSuccess(null);
+              }}
               className="absolute right-4 top-4 p-1.5 rounded-xl bg-cream-100 text-espresso-500 hover:text-espresso-900 cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -1719,105 +1837,187 @@ export function InventoryPage() {
                 </p>
               </div>
             </div>
+            {breakBulkSuccess ? (
+              <div className="space-y-4">
+                <div className="p-4 rounded-2xl bg-sage-50 border border-sage-600/25 space-y-2 text-xs">
+                  <div className="flex items-center gap-2 font-bold text-sage-700 text-sm">
+                    <CheckCircle2 className="w-5 h-5" />
+                    Đã xả bao thành công!
+                  </div>
+                  <p className="text-espresso-700">
+                    Đã tạo{" "}
+                    <strong>
+                      +{breakBulkSuccess.res.retailQuantityAdded}{" "}
+                      {breakBulkSuccess.child.unit}
+                    </strong>{" "}
+                    cho <strong>{breakBulkSuccess.child.name}</strong>.
+                  </p>
+                  <div className="space-y-1 pt-1">
+                    {breakBulkSuccess.res.batchesAffected.map((b) => (
+                      <div
+                        key={b.childBatchCode}
+                        className="flex items-center justify-between rounded-lg bg-white/80 px-2.5 py-1.5 border border-sage-600/15 font-mono text-[11px]"
+                      >
+                        <span className="font-bold text-espresso-900">
+                          {b.childBatchCode} (+{b.addedRetailQty})
+                        </span>
+                        <span className="text-espresso-500">
+                          HSD: {formatDate(b.expiryDate)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
 
-            <div className="grid grid-cols-11 items-center gap-2 p-3.5 rounded-2xl bg-cream-50 border border-cream-200">
-              <div className="col-span-5 space-y-0.5">
-                <span className="text-[10px] font-bold uppercase text-espresso-500">
-                  Trừ bao gốc
-                </span>
-                <p className="text-xs font-bold text-espresso-900 leading-snug">
-                  {breakBulkPair.parent.name}
-                </p>
-                <p className="text-[11px] font-mono text-espresso-500">
-                  Tồn: {breakBulkPair.parent.totalStock}{" "}
-                  {breakBulkPair.parent.unit}
-                </p>
+                <div className="flex gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBreakBulkPair(null);
+                      setBreakBulkSuccess(null);
+                    }}
+                    className="flex-1 py-2.5 rounded-xl bg-cream-100 hover:bg-cream-200 text-espresso-700 font-semibold text-xs cursor-pointer"
+                  >
+                    Đóng
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const { res, child } = breakBulkSuccess;
+                      const firstBatchAffected = res.batchesAffected[0];
+                      setBarcodePrintItem({
+                        productId: child.id,
+                        sku: child.sku,
+                        barcode: child.barcode,
+                        name: child.name,
+                        sellPrice: child.sellPrice,
+                        unit: child.unit,
+                        batchCode: firstBatchAffected?.childBatchCode ?? null,
+                        expiryDate: firstBatchAffected?.expiryDate ?? null,
+                        defaultQuantity: Math.min(200, res.retailQuantityAdded),
+                        availableBatches: res.batchesAffected.map((b) => ({
+                          batchCode: b.childBatchCode,
+                          expiryDate: b.expiryDate,
+                          quantity: b.addedRetailQty,
+                        })),
+                      });
+                      setBreakBulkPair(null);
+                      setBreakBulkSuccess(null);
+                    }}
+                    className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Barcode className="w-4 h-4" />
+                    In {breakBulkSuccess.res.retailQuantityAdded} tem túi chiết
+                  </button>
+                </div>
               </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-11 items-center gap-2 p-3.5 rounded-2xl bg-cream-50 border border-cream-200">
+                  <div className="col-span-5 space-y-0.5">
+                    <span className="text-[10px] font-bold uppercase text-espresso-500">
+                      Trừ bao gốc
+                    </span>
+                    <p className="text-xs font-bold text-espresso-900 leading-snug">
+                      {breakBulkPair.parent.name}
+                    </p>
+                    <p className="text-[11px] font-mono text-espresso-500">
+                      Tồn: {breakBulkPair.parent.totalStock}{" "}
+                      {breakBulkPair.parent.unit}
+                    </p>
+                  </div>
 
-              <div className="col-span-1 flex flex-col items-center text-amber-600">
-                <ArrowRight className="w-5 h-5" />
-                <span className="text-[10px] font-bold">
-                  ×{breakBulkPair.rate}
-                </span>
-              </div>
+                  <div className="col-span-1 flex flex-col items-center text-amber-600">
+                    <ArrowRight className="w-5 h-5" />
+                    <span className="text-[10px] font-bold">
+                      ×{breakBulkPair.rate}
+                    </span>
+                  </div>
 
-              <div className="col-span-5 space-y-0.5 text-right">
-                <span className="text-[10px] font-bold uppercase text-sage-700">
-                  Cộng túi chiết
-                </span>
-                <p className="text-xs font-bold text-espresso-900 leading-snug">
-                  {breakBulkPair.child.name}
-                </p>
-                <p className="text-[11px] font-mono text-espresso-500">
-                  Tồn: {breakBulkPair.child.totalStock}{" "}
-                  {breakBulkPair.child.unit}
-                </p>
-              </div>
-            </div>
+                  <div className="col-span-5 space-y-0.5 text-right">
+                    <span className="text-[10px] font-bold uppercase text-sage-700">
+                      Cộng túi chiết
+                    </span>
+                    <p className="text-xs font-bold text-espresso-900 leading-snug">
+                      {breakBulkPair.child.name}
+                    </p>
+                    <p className="text-[11px] font-mono text-espresso-500">
+                      Tồn: {breakBulkPair.child.totalStock}{" "}
+                      {breakBulkPair.child.unit}
+                    </p>
+                  </div>
+                </div>
 
-            <form onSubmit={handleConfirmBreakBulk} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-espresso-700 mb-1.5">
-                  Số lượng {breakBulkPair.parent.unit} muốn xả (Tối đa:{" "}
-                  {breakBulkPair.parent.totalStock})
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={Math.max(1, breakBulkPair.parent.totalStock)}
-                  value={bulkQuantity}
-                  onChange={(e) => setBulkQuantity(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-xl bg-cream-50 border border-cream-200 text-base font-bold text-espresso-900 tabular-nums focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
-                />
-              </div>
+                <form onSubmit={handleConfirmBreakBulk} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-espresso-700 mb-1.5">
+                      Số lượng {breakBulkPair.parent.unit} muốn xả (Tối đa:{" "}
+                      {breakBulkPair.parent.totalStock})
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={Math.max(1, breakBulkPair.parent.totalStock)}
+                      value={bulkQuantity}
+                      onChange={(e) => setBulkQuantity(e.target.value)}
+                      className="w-full px-4 py-2.5 rounded-xl bg-cream-50 border border-cream-200 text-base font-bold text-espresso-900 tabular-nums focus:outline-none focus:border-amber-500 focus:ring-2 focus:ring-amber-500/20"
+                    />
+                  </div>
 
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between text-xs">
-                <span className="text-amber-800 font-medium">
-                  Số lượng túi chiết sẽ nhận:
-                </span>
-                <span className="text-sm font-bold text-amber-700 tabular-nums">
-                  +
-                  {(
-                    Math.max(0, Math.floor(Number(bulkQuantity) || 0)) *
-                    breakBulkPair.rate
-                  ).toLocaleString("vi-VN")}{" "}
-                  {breakBulkPair.child.unit}
-                </span>
-              </div>
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between text-xs">
+                    <span className="text-amber-800 font-medium">
+                      Số lượng túi chiết sẽ nhận:
+                    </span>
+                    <span className="text-sm font-bold text-amber-700 tabular-nums">
+                      +
+                      {(
+                        Math.max(0, Math.floor(Number(bulkQuantity) || 0)) *
+                        breakBulkPair.rate
+                      ).toLocaleString("vi-VN")}{" "}
+                      {breakBulkPair.child.unit}
+                    </span>
+                  </div>
 
-              {breakBulkPair.parent.batches[0] && (
-                <p className="text-[11px] text-espresso-500">
-                  Lô FEFO mở trước:{" "}
-                  <span className="font-mono font-semibold text-espresso-700">
-                    {breakBulkPair.parent.batches[0].batchCode}
-                  </span>{" "}
-                  • HSD kế thừa:{" "}
-                  <strong>
-                    {formatDate(breakBulkPair.parent.batches[0].expiryDate)}
-                  </strong>
-                </p>
-              )}
+                  {breakBulkPair.parent.batches[0] && (
+                    <p className="text-[11px] text-espresso-500">
+                      Lô FEFO mở trước:{" "}
+                      <span className="font-mono font-semibold text-espresso-700">
+                        {breakBulkPair.parent.batches[0].batchCode}
+                      </span>{" "}
+                      • HSD kế thừa:{" "}
+                      <strong>
+                        {formatDate(breakBulkPair.parent.batches[0].expiryDate)}
+                      </strong>
+                    </p>
+                  )}
 
-              <div className="flex gap-2.5 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setBreakBulkPair(null)}
-                  className="flex-1 py-2.5 rounded-xl bg-cream-100 hover:bg-cream-200 text-espresso-700 font-semibold text-xs cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={
-                    breakingBulk || breakBulkPair.parent.totalStock <= 0
-                  }
-                  className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {breakingBulk && <Loader2 className="w-4 h-4 animate-spin" />}
-                  Xác nhận Xả bao
-                </button>
-              </div>
-            </form>
+                  <div className="flex gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBreakBulkPair(null);
+                        setBreakBulkSuccess(null);
+                      }}
+                      className="flex-1 py-2.5 rounded-xl bg-cream-100 hover:bg-cream-200 text-espresso-700 font-semibold text-xs cursor-pointer"
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={
+                        breakingBulk || breakBulkPair.parent.totalStock <= 0
+                      }
+                      className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      {breakingBulk && (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      )}
+                      Xác nhận Xả bao
+                    </button>
+                  </div>
+                </form>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -1831,6 +2031,10 @@ export function InventoryPage() {
           void fetchCatalogAndProducts(searchTerm);
           void fetchAlerts(alertDays);
         }}
+      />
+      <BarcodeLabelPrintModal
+        item={barcodePrintItem}
+        onClose={() => setBarcodePrintItem(null)}
       />
     </div>
   );

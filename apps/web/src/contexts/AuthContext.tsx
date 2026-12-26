@@ -1,11 +1,4 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   api,
   getErrorMessage,
@@ -14,16 +7,7 @@ import {
   type ApiEnvelope,
 } from "@/lib/api";
 import type { User } from "@/types";
-
-interface AuthContextValue {
-  user: User | null;
-  isLoading: boolean;
-  login: (username: string, password: string) => Promise<User>;
-  logout: () => Promise<void>;
-  refreshMe: () => Promise<User | null>;
-}
-
-const AuthContext = createContext<AuthContextValue | undefined>(undefined);
+import { AuthContext } from "./auth-context";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -122,12 +106,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext.Provider>
   );
-}
-
-export function useAuth() {
-  const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error("useAuth phải được dùng bên trong AuthProvider");
-  }
-  return ctx;
 }

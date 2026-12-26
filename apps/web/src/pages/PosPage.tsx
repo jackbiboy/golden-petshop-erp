@@ -39,9 +39,9 @@ import {
   formatVnd,
 } from "@/lib/format";
 import { playScanSound } from "@/lib/sound";
-import { useAuth } from "@/contexts/AuthContext";
-import { useSocket } from "@/contexts/SocketContext";
-import { useToast } from "@/components/ui/Toast";
+import { useAuth } from "@/contexts/auth-context";
+import { useSocket } from "@/contexts/socket-context";
+import { useToast } from "@/components/ui/toast-context";
 import { CustomerCreateModal } from "@/components/pos/CustomerCreateModal";
 import { ReceiptModal } from "@/components/pos/ReceiptModal";
 import { PosReturnModal } from "@/components/pos/PosReturnModal";
@@ -222,10 +222,32 @@ export function PosPage() {
   }, []);
 
   useEffect(() => {
-    fetchProducts();
-    fetchOrders();
+    let cancelled = false;
+    (async () => {
+      try {
+        const [prodRes, ordRes] = await Promise.all([
+          api.get<ApiEnvelope<Product[]>>("/products"),
+          api.get<ApiEnvelope<Order[]>>("/pos/orders"),
+        ]);
+        if (cancelled) return;
+        setAllProducts(unwrap(prodRes.data));
+        setOrders(unwrap(ordRes.data));
+      } catch (err) {
+        if (!cancelled) {
+          toast.error(
+            "Không tải được danh sách sản phẩm",
+            getErrorMessage(err),
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadingProducts(false);
+      }
+    })();
     focusScanBar();
-  }, [fetchProducts, fetchOrders, focusScanBar]);
+    return () => {
+      cancelled = true;
+    };
+  }, [focusScanBar, toast]);
 
   // Helper cập nhật tab đang chọn
   const updateActiveTab = useCallback(

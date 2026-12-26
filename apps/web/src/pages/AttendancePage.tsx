@@ -22,9 +22,9 @@ import {
 } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
-import { useAuth } from "@/contexts/AuthContext";
-import { useSocket } from "@/contexts/SocketContext";
-import { useToast } from "@/components/ui/Toast";
+import { useAuth } from "@/contexts/auth-context";
+import { useSocket } from "@/contexts/socket-context";
+import { useToast } from "@/components/ui/toast-context";
 import type { AttendanceLog } from "@/types";
 
 interface CheckedInSocketEvent {
@@ -181,8 +181,24 @@ export function AttendancePage() {
   }, [toast]);
 
   useEffect(() => {
-    void fetchLogs();
-  }, [fetchLogs]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } =
+          await api.get<ApiEnvelope<AttendanceLog[]>>("/attendance/logs");
+        if (!cancelled) setLogs(unwrap(data));
+      } catch (err) {
+        if (!cancelled) {
+          toast.error("Không tải được lịch sử chấm công", getErrorMessage(err));
+        }
+      } finally {
+        if (!cancelled) setLoadingLogs(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [toast]);
 
   // Socket Real-time Feed
   useEffect(() => {

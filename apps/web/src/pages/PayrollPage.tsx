@@ -18,8 +18,8 @@ import {
   type PayrollRow,
   reportsApi,
 } from "../services/reports.api";
-import { useAuth } from "../contexts/AuthContext";
-import { useToast } from "@/components/ui/Toast";
+import { useAuth } from "../contexts/auth-context";
+import { useToast } from "@/components/ui/toast-context";
 import { notifyCsvExportResult } from "@/lib/csv";
 
 export const PayrollPage: React.FC = () => {
@@ -35,23 +35,24 @@ export const PayrollPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [selectedRow, setSelectedRow] = useState<PayrollRow | null>(null);
 
-  const fetchPayroll = async () => {
-    setLoading(true);
-    try {
-      const res = await reportsApi.getPayroll({
-        month,
-        branchId: branchId || undefined,
-      });
-      setData(res);
-    } catch (err) {
-      console.error("Lỗi tải bảng lương:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchPayroll();
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await reportsApi.getPayroll({
+          month,
+          branchId: branchId || undefined,
+        });
+        if (!cancelled) setData(res);
+      } catch (err) {
+        console.error("Lỗi tải bảng lương:", err);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [month, branchId]);
 
   const handleExportPayroll = async () => {

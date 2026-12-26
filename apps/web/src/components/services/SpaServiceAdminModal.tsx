@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Plus, Sparkles, Trash2, X } from "lucide-react";
 import { api, getErrorMessage, unwrap } from "@/lib/api";
 
@@ -34,48 +34,44 @@ const DEFAULT_TIER: SpaTierForm = {
   price: 150000,
 };
 
-export function SpaServiceAdminModal({
-  open,
+const DEFAULT_NEW_TIERS: SpaTierForm[] = [
+  { species: "DOG", minWeight: 0, maxWeight: 5, price: 150000 },
+  { species: "DOG", minWeight: 5, maxWeight: 15, price: 220000 },
+  { species: "CAT", minWeight: 0, maxWeight: 10, price: 180000 },
+];
+
+export function SpaServiceAdminModal(props: Props) {
+  if (!props.open) return null;
+  return (
+    <SpaServiceAdminModalContent
+      key={props.editingService?.id ?? "new"}
+      {...props}
+    />
+  );
+}
+
+function SpaServiceAdminModalContent({
   editingService,
   onNotify,
   onClose,
   onSaved,
 }: Props) {
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [durationMins, setDurationMins] = useState(60);
-  const [isActive, setIsActive] = useState(true);
-  const [tiers, setTiers] = useState<SpaTierForm[]>([{ ...DEFAULT_TIER }]);
+  const [name, setName] = useState(() => editingService?.name ?? "");
+  const [description, setDescription] = useState(
+    () => editingService?.description ?? "",
+  );
+  const [durationMins, setDurationMins] = useState(
+    () => editingService?.durationMins ?? editingService?.durationMinutes ?? 60,
+  );
+  const [isActive, setIsActive] = useState(
+    () => editingService?.isActive ?? true,
+  );
+  const [tiers, setTiers] = useState<SpaTierForm[]>(() =>
+    editingService?.tiers && editingService.tiers.length > 0
+      ? editingService.tiers.map((t) => ({ ...t }))
+      : DEFAULT_NEW_TIERS.map((t) => ({ ...t })),
+  );
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    if (editingService) {
-      setName(editingService.name);
-      setDescription(editingService.description ?? "");
-      setDurationMins(
-        editingService.durationMins ?? editingService.durationMinutes ?? 60,
-      );
-      setIsActive(editingService.isActive ?? true);
-      setTiers(
-        editingService.tiers && editingService.tiers.length > 0
-          ? editingService.tiers.map((t) => ({ ...t }))
-          : [{ ...DEFAULT_TIER }],
-      );
-    } else {
-      setName("");
-      setDescription("");
-      setDurationMins(60);
-      setIsActive(true);
-      setTiers([
-        { species: "DOG", minWeight: 0, maxWeight: 5, price: 150000 },
-        { species: "DOG", minWeight: 5, maxWeight: 15, price: 220000 },
-        { species: "CAT", minWeight: 0, maxWeight: 10, price: 180000 },
-      ]);
-    }
-  }, [open, editingService]);
-
-  if (!open) return null;
 
   const updateTier = <K extends keyof SpaTierForm>(
     index: number,

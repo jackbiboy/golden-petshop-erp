@@ -16,11 +16,12 @@ import {
   Search,
   Trash2,
   Printer,
+  Barcode,
 } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
 import { formatDate, formatDateTime, formatVnd } from "@/lib/format";
-import { useAuth } from "@/contexts/AuthContext";
-import { useToast } from "@/components/ui/Toast";
+import { useAuth } from "@/contexts/auth-context";
+import { useToast } from "@/components/ui/toast-context";
 import type {
   Branch,
   Product,
@@ -31,6 +32,11 @@ import {
   ErpVoucherPrintModal,
   type ErpVoucherPrintPayload,
 } from "@/components/print/ErpVoucherPrintModal";
+import {
+  BarcodeLabelPrintModal,
+  type BarcodePrintItem,
+} from "@/components/print/BarcodeLabelPrintModal";
+
 interface StockInPanelProps {
   catalog: Product[];
   onStockInSuccess: () => void;
@@ -81,6 +87,7 @@ export function StockInPanel({ catalog, onStockInSuccess }: StockInPanelProps) {
 
   const [printVoucher, setPrintVoucher] =
     useState<ErpVoucherPrintPayload | null>(null);
+  const [barcodeItem, setBarcodeItem] = useState<BarcodePrintItem | null>(null);
 
   const loadData = useCallback(async () => {
     setLoadingReceipts(true);
@@ -110,8 +117,39 @@ export function StockInPanel({ catalog, onStockInSuccess }: StockInPanelProps) {
   }, [canCreateStockIn]);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const [historyRes, branchRes] = await Promise.all([
+          api.get<ApiEnvelope<StockReceiptRecord[]>>("/products/stock-ins"),
+          canCreateStockIn
+            ? api.get<ApiEnvelope<StocktakeBatchesResponse>>(
+                "/products/stocktakes/batches",
+              )
+            : Promise.resolve(null),
+        ]);
+        if (cancelled) return;
+        setReceipts(unwrap(historyRes.data));
+        if (branchRes) {
+          const payload = unwrap(branchRes.data);
+          setBranches(payload.branches);
+          setBranchId((prev) => prev || payload.branchId);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          toastRef.current.error(
+            "Không tải được dữ liệu nhập kho",
+            getErrorMessage(err),
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadingReceipts(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [canCreateStockIn]);
 
   const filteredProducts = useMemo(() => {
     const kw = productSearch.trim().toLowerCase();
@@ -583,6 +621,7 @@ export function StockInPanel({ catalog, onStockInSuccess }: StockInPanelProps) {
                             <th className="py-2 px-3 text-right">SL Nhập</th>
                             <th className="py-2 px-3 text-right">Đơn giá</th>
                             <th className="py-2 px-3 text-right">Thành tiền</th>
+                            <th className="py-2 px-3 text-right">Tem</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-cream-200/70">
@@ -608,6 +647,38 @@ export function StockInPanel({ catalog, onStockInSuccess }: StockInPanelProps) {
                               <td className="py-2 px-3 text-right font-bold tabular-nums">
                                 {formatVnd(it.quantity * it.unitCost)}
                               </td>
+                              <td className="py-2 px-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const catalogProd = catalog.find(
+                                      (p) =>
+                                        p.id === it.productId ||
+                                        p.sku === it.product.sku,
+                                    );
+                                    setBarcodeItem({
+                                      productId: it.productId,
+                                      sku: it.product.sku,
+                                      barcode: catalogProd?.barcode ?? null,
+                                      name: it.product.name,
+                                      sellPrice:
+                                        catalogProd?.sellPrice ?? it.unitCost,
+                                      unit: it.product.unit,
+                                      batchCode: it.batchCode,
+                                      expiryDate: it.expiryDate,
+                                      defaultQuantity: Math.min(
+                                        200,
+                                        Math.max(1, it.quantity),
+                                      ),
+                                    });
+                                  }}
+                                  title={`In ${it.quantity} tem cho lô ${it.batchCode}`}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-cream-200 bg-surface px-2 py-1 text-[11px] font-semibold text-espresso-700 hover:bg-amber-50 cursor-pointer"
+                                >
+                                  <Barcode className="h-3.5 w-3.5" />
+                                  Tem
+                                </button>
+                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -624,6 +695,10 @@ export function StockInPanel({ catalog, onStockInSuccess }: StockInPanelProps) {
       <ErpVoucherPrintModal
         voucher={printVoucher}
         onClose={() => setPrintVoucher(null)}
+      />
+      <BarcodeLabelPrintModal
+        item={barcodeItem}
+        onClose={() => setBarcodeItem(null)}
       />
     </div>
   );

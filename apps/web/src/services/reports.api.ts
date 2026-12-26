@@ -3,6 +3,7 @@ import { api, unwrap } from "../lib/api"; // Đổi đúng path axios instance c
 
 export interface DashboardResponse {
   filter: { from: string; to: string; branchId: string };
+  availableBranches?: Array<{ id: string; code: string; name: string }>;
   summary: {
     totalRevenue: number;
     grossOrderRevenue?: number;
@@ -15,6 +16,15 @@ export interface DashboardResponse {
     grossProfit?: number;
     profitMargin?: number;
   };
+  cashFlowSummary?: {
+    cashInAmount: number;
+    cashInCount: number;
+    cashOutAmount: number;
+    cashOutCount: number;
+    netCashFlow: number;
+    closedShiftsCount: number;
+    totalShiftDiscrepancy: number;
+  };
   dailySeries: Array<{
     date: string;
     revenue: number;
@@ -22,6 +32,11 @@ export interface DashboardResponse {
     profit?: number;
   }>;
   paymentBreakdown: Array<{ method: string; amount: number; count: number }>;
+  orderTypeBreakdown?: Array<{
+    orderType: "RETAIL" | "SPA" | "HOTEL";
+    amount: number;
+    count: number;
+  }>;
   branchBreakdown: Array<{
     branchCode: string;
     branchName: string;
@@ -34,6 +49,7 @@ export interface DashboardResponse {
     name: string;
     quantity: number;
     revenue: number;
+    grossProfit?: number;
   }>;
   fefoAlerts: Array<{
     batchId: string;
@@ -45,6 +61,24 @@ export interface DashboardResponse {
     expiryDate: string;
     daysRemaining: number;
     severity: "EXPIRED" | "CRITICAL" | "WARNING";
+  }>;
+  slowMovingSummary?: {
+    skuCount: number;
+    totalUnits: number;
+    totalRetailValue: number;
+    totalCostValue?: number;
+  };
+  slowMovingProducts?: Array<{
+    productId: string;
+    sku: string;
+    name: string;
+    category: string;
+    unit: string;
+    stockQty: number;
+    soldLast30Days: number;
+    stockRetailValue: number;
+    stockCostValue?: number;
+    branches: string[];
   }>;
 }
 

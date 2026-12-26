@@ -25,8 +25,8 @@ import {
 } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
 import { formatDateTime, formatVnd } from "@/lib/format";
-import { useAuth } from "@/contexts/AuthContext";
-import { useToast } from "@/components/ui/Toast";
+import { useAuth } from "@/contexts/auth-context";
+import { useToast } from "@/components/ui/toast-context";
 import type { AdminBranch, AdminUser, Role } from "@/types";
 
 type AdminTab = "USERS" | "BRANCHES";
@@ -115,8 +115,40 @@ export function AdminPage() {
   }, [isAdmin, searchQ, filterBranchId, filterRole]);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    if (!isAdmin) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [branchRes, userRes, ipRes] = await Promise.all([
+          api.get<ApiEnvelope<AdminBranch[]>>("/admin/branches"),
+          api.get<ApiEnvelope<AdminUser[]>>("/admin/users", {
+            params: {
+              ...(searchQ.trim() ? { q: searchQ.trim() } : {}),
+              ...(filterBranchId ? { branchId: filterBranchId } : {}),
+              ...(filterRole ? { role: filterRole } : {}),
+            },
+          }),
+          api.get<ApiEnvelope<{ ip: string | null }>>("/admin/my-ip"),
+        ]);
+        if (cancelled) return;
+        setBranches(unwrap(branchRes.data));
+        setUsers(unwrap(userRes.data));
+        setMyIp(unwrap(ipRes.data).ip);
+      } catch (err) {
+        if (!cancelled) {
+          toastRef.current.error(
+            "Không tải được dữ liệu quản trị",
+            getErrorMessage(err),
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, searchQ, filterBranchId, filterRole]);
 
   const openCreateUser = () => {
     setEditingUser(null);

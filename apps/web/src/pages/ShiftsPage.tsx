@@ -20,8 +20,8 @@ import {
 } from "lucide-react";
 import { api, getErrorMessage, unwrap, type ApiEnvelope } from "@/lib/api";
 import { formatDateTime, formatVnd } from "@/lib/format";
-import { useAuth } from "@/contexts/AuthContext";
-import { useToast } from "@/components/ui/Toast";
+import { useAuth } from "@/contexts/auth-context";
+import { useToast } from "@/components/ui/toast-context";
 import { ShiftReceiptPrintModal } from "@/components/shifts/ShiftReceiptPrintModal";
 import type {
   CashShiftBranchRef,
@@ -133,8 +133,53 @@ export function ShiftsPage() {
   }, [effectiveBranchId, isAdmin, userRole, toast]);
 
   useEffect(() => {
-    void fetchShiftData();
-  }, [fetchShiftData]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const params =
+          effectiveBranchId && (isAdmin || userRole === "ACCOUNTANT")
+            ? { branchId: effectiveBranchId }
+            : undefined;
+
+        const [currRes, listRes] = await Promise.all([
+          api.get<ApiEnvelope<CurrentShiftResponse>>("/shifts/current", {
+            params,
+          }),
+          api.get<ApiEnvelope<{ shifts: CashShiftRecord[] }>>("/shifts", {
+            params: { ...params, limit: 30 },
+          }),
+        ]);
+
+        if (cancelled) return;
+        const currData = unwrap(currRes.data);
+        const listData = unwrap(listRes.data);
+
+        setCurrentShift(currData.currentShift);
+        setLastClosedShift(currData.lastClosedShift);
+        setHistory(listData.shifts ?? []);
+
+        if (
+          !currData.currentShift &&
+          currData.lastClosedShift?.actualCash !== null &&
+          currData.lastClosedShift?.actualCash !== undefined
+        ) {
+          setOpeningCashInput(String(currData.lastClosedShift.actualCash));
+        }
+      } catch (err) {
+        if (!cancelled) {
+          toast.error(
+            "Không tải được dữ liệu ca làm việc",
+            getErrorMessage(err),
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveBranchId, isAdmin, userRole, toast]);
 
   const handleOpenShift = async (e: FormEvent) => {
     e.preventDefault();

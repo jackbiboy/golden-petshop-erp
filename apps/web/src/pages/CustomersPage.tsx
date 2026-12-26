@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import {
   Search,
@@ -30,8 +30,8 @@ import {
   type SpaRemindersResponse,
 } from "../services/customers.api";
 import { exportToCsv, formatVnd } from "../services/reports.api";
-import { useAuth } from "../contexts/AuthContext";
-import { useToast } from "../components/ui/Toast";
+import { useAuth } from "../contexts/auth-context";
+import { useToast } from "../components/ui/toast-context";
 import { api } from "../lib/api";
 import { notifyCsvExportResult } from "@/lib/csv";
 
@@ -104,24 +104,25 @@ export const CustomersPage: React.FC = () => {
   const [qrNote, setQrNote] = useState("Coc Spa / Hotel");
   const [qrResult, setQrResult] = useState<DepositQrResponse | null>(null);
 
-  const fetchReminders = async (days = daysSince) => {
-    setLoadingReminders(true);
-    try {
-      const res = await customersCrmApi.getSpaReminders({
-        daysSince: days,
-        upcomingDays: 7,
-      });
-      setReminders(res);
-    } catch {
-      toast.error("Không tải được danh sách nhắc lịch Spa");
-    } finally {
-      setLoadingReminders(false);
-    }
-  };
-
   useEffect(() => {
-    void fetchReminders(daysSince);
-  }, [daysSince]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await customersCrmApi.getSpaReminders({
+          daysSince,
+          upcomingDays: 7,
+        });
+        if (!cancelled) setReminders(res);
+      } catch {
+        if (!cancelled) toast.error("Không tải được danh sách nhắc lịch Spa");
+      } finally {
+        if (!cancelled) setLoadingReminders(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [daysSince, toast]);
 
   const openEditPet = (pet: PetWithServiceMeta) => {
     setEditingPet(pet);
@@ -161,7 +162,7 @@ export const CustomersPage: React.FC = () => {
     }
   };
 
-  const fetchList = async () => {
+  const fetchList = useCallback(async () => {
     setLoadingList(true);
     try {
       const res = await customersCrmApi.list({
@@ -170,37 +171,59 @@ export const CustomersPage: React.FC = () => {
         limit: 50,
       });
       setCustomers(res.items);
-      if (!selectedId && res.items.length > 0) {
-        setSelectedId(res.items[0].id);
+      if (res.items.length > 0) {
+        setSelectedId((prev) => prev || res.items[0].id);
       }
     } catch {
       toast.error("Không tải được danh sách khách hàng");
     } finally {
       setLoadingList(false);
     }
-  };
+  }, [search, filterTag, toast]);
 
-  const fetchDetail = async (id: string) => {
-    setLoadingDetail(true);
-    try {
-      const res = await customersCrmApi.getDetail(id);
-      setDetail(res);
-      setNoteDraft(res.note ?? "");
-    } catch {
-      toast.error("Không tải được hồ sơ chi tiết");
-    } finally {
-      setLoadingDetail(false);
-    }
-  };
-
-  useEffect(() => {
-    const t = setTimeout(fetchList, 250);
-    return () => clearTimeout(t);
-  }, [search, filterTag]);
+  const fetchDetail = useCallback(
+    async (id: string) => {
+      setLoadingDetail(true);
+      try {
+        const res = await customersCrmApi.getDetail(id);
+        setDetail(res);
+        setNoteDraft(res.note ?? "");
+      } catch {
+        toast.error("Không tải được hồ sơ chi tiết");
+      } finally {
+        setLoadingDetail(false);
+      }
+    },
+    [toast],
+  );
 
   useEffect(() => {
-    if (selectedId) fetchDetail(selectedId);
-  }, [selectedId]);
+    const t = window.setTimeout(() => {
+      void fetchList();
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [fetchList]);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await customersCrmApi.getDetail(selectedId);
+        if (!cancelled) {
+          setDetail(res);
+          setNoteDraft(res.note ?? "");
+        }
+      } catch {
+        if (!cancelled) toast.error("Không tải được hồ sơ chi tiết");
+      } finally {
+        if (!cancelled) setLoadingDetail(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, toast]);
 
   const handleToggleTag = async (tag: string) => {
     if (!detail) return;

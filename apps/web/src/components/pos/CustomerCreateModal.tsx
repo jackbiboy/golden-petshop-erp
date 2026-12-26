@@ -10,8 +10,12 @@ interface CustomerCreateModalProps {
   onCreated: (customer: Customer) => void;
 }
 
-export function CustomerCreateModal({
-  isOpen,
+export function CustomerCreateModal(props: CustomerCreateModalProps) {
+  if (!props.isOpen) return null;
+  return <CustomerCreateModalContent key={props.initialPhone} {...props} />;
+}
+
+function CustomerCreateModalContent({
   initialPhone,
   onClose,
   onCreated,
@@ -25,18 +29,11 @@ export function CustomerCreateModal({
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      setPhone(initialPhone);
-      setName("");
-      setGender("ANH");
-      setError(null);
-      window.setTimeout(() => {
-        nameInputRef.current?.focus();
-      }, 60);
-    }
-  }, [isOpen, initialPhone]);
-
-  if (!isOpen) return null;
+    const timer = window.setTimeout(() => {
+      nameInputRef.current?.focus();
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
