@@ -1,3 +1,4 @@
+import axios from "axios";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   api,
@@ -8,6 +9,13 @@ import {
 } from "@/lib/api";
 import type { User } from "@/types";
 import { AuthContext } from "./auth-context";
+
+function isAuthRejectedError(err: unknown): boolean {
+  return (
+    axios.isAxiosError(err) &&
+    (err.response?.status === 401 || err.response?.status === 403)
+  );
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -21,8 +29,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const unwrapped = unwrap(data);
       setUser(unwrapped.user);
       return unwrapped.user;
-    } catch {
-      setStoredAccessToken(null);
+    } catch (err) {
+      if (isAuthRejectedError(err)) {
+        setStoredAccessToken(null);
+      }
       setUser(null);
       return null;
     }
@@ -40,8 +50,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         );
         const unwrapped = unwrap(data);
         if (mounted) setUser(unwrapped.user);
-      } catch {
-        setStoredAccessToken(null);
+      } catch (err) {
+        if (isAuthRejectedError(err)) {
+          setStoredAccessToken(null);
+        }
         if (mounted) setUser(null);
       } finally {
         if (mounted) setIsLoading(false);
@@ -58,10 +70,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const { data } = await api.post<
           ApiEnvelope<{ user?: User; token?: string }>
-        >("/auth/login", {
-          username: username.trim(),
-          password,
-        });
+        >(
+          "/auth/login",
+          {
+            username: username.trim(),
+            password,
+          },
+          { retryOnColdStart: true } as Record<string, unknown>,
+        );
         const unwrapped = unwrap(data);
 
         if (unwrapped?.token) {
@@ -81,7 +97,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         return me;
       } catch (err) {
-        setStoredAccessToken(null);
+        if (isAuthRejectedError(err)) {
+          setStoredAccessToken(null);
+        }
         throw new Error(
           getErrorMessage(err, "Tên đăng nhập hoặc mật khẩu không đúng"),
         );

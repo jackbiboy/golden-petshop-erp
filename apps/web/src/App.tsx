@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { Loader2 } from "lucide-react";
 import { ToastProvider } from "@/components/ui/Toast";
@@ -7,6 +7,9 @@ import { useAuth } from "@/contexts/auth-context";
 import { SocketProvider } from "@/contexts/SocketContext";
 import { ErpLayout } from "@/components/layout/ErpLayout";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
+import { API_REST_BASE } from "@/lib/api";
+import { startKeepAliveHeartbeat } from "@/lib/serverWakeup";
+import { ServerWakeupOverlay } from "@/components/ui/ServerWakeupOverlay";
 
 const LoginPage = lazy(() =>
   import("@/pages/LoginPage").then((m) => ({ default: m.LoginPage })),
@@ -76,6 +79,10 @@ function ProtectedRoute() {
 }
 
 export function App() {
+  useEffect(() => {
+    return startKeepAliveHeartbeat(API_REST_BASE);
+  }, []);
+
   return (
     <ToastProvider>
       <ErrorBoundary>
@@ -103,6 +110,7 @@ export function App() {
                 </Routes>
               </Suspense>
             </BrowserRouter>
+            <ServerWakeupOverlay />
           </SocketProvider>
         </AuthProvider>
       </ErrorBoundary>

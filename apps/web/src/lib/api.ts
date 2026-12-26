@@ -1,4 +1,9 @@
-import axios from "axios";
+import axios, { type InternalAxiosRequestConfig } from "axios";
+import {
+  ensureServerAwake,
+  isServerColdStartError,
+  markServerHealthy,
+} from "./serverWakeup";
 
 // Origin thật của Backend (dùng cho Socket.io và REST mặc định)
 export const API_ORIGIN = (
@@ -35,14 +40,21 @@ export function setStoredAccessToken(token: string | null): void {
 const useSameOriginProxy =
   import.meta.env.PROD && import.meta.env.VITE_API_PROXY === "true";
 
+export const API_REST_BASE = useSameOriginProxy ? "/api" : `${API_ORIGIN}/api`;
+
 export const api = axios.create({
-  baseURL: useSameOriginProxy ? "/api" : `${API_ORIGIN}/api`,
+  baseURL: API_REST_BASE,
   withCredentials: true,
   headers: {
     "Content-Type": "application/json",
   },
   timeout: 20000,
 });
+
+interface RetryableRequestConfig extends InternalAxiosRequestConfig {
+  _coldStartRetried?: boolean;
+  retryOnColdStart?: boolean;
+}
 
 // Tự động đính kèm Bearer token (fallback cho Safari iOS PWA chặn cross-site cookie)
 api.interceptors.request.use((config) => {
@@ -52,6 +64,38 @@ api.interceptors.request.use((config) => {
   }
   return config;
 });
+
+// Tự đánh thức server Render khi gặp Cold Start (chỉ tự retry với GET/HEAD hoặc request an toàn)
+api.interceptors.response.use(
+  (response) => {
+    markServerHealthy();
+    return response;
+  },
+  async (error: unknown) => {
+    if (!axios.isAxiosError(error) || !error.config) {
+      return Promise.reject(error);
+    }
+
+    const config = error.config as RetryableRequestConfig;
+    const method = (config.method ?? "get").toUpperCase();
+    const canRetryMethod =
+      method === "GET" || method === "HEAD" || Boolean(config.retryOnColdStart);
+
+    if (
+      canRetryMethod &&
+      !config._coldStartRetried &&
+      isServerColdStartError(error)
+    ) {
+      config._coldStartRetried = true;
+      const awake = await ensureServerAwake(API_REST_BASE);
+      if (awake) {
+        return api.request(config);
+      }
+    }
+
+    return Promise.reject(error);
+  },
+);
 
 export interface ApiEnvelope<T> {
   success: boolean;
